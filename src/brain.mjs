@@ -98,6 +98,8 @@ Write the guide as 5 to 14 steps, one physical action each, in a safe order.
 title: a few words. say: what the companion says aloud, naming the part and where it is. check: a yes-or-no question that confirms the step is really finished.
 part: the one part to circle in a photo. hazard: the main danger in the step, or none.
 powered: true if the item uses mains electricity, a battery or fuel.
+Keep the manual's order. Anything that has to be connected, filled, opened or purged before starting comes before power.
+If the item is sold in versions with different voltages, checking that its rating label matches the outlet is its own step, just before plugging in.
 ${basis === 'general' ? 'No manual was found, so keep to steps that are true for this kind of item, and tell the person to compare with their manual.' : ''}` });
     const plan = await this.#json(PLAN, content, { effort: 'medium', max: 12000 });
     if (!plan.steps.length) throw new HttpError(502, 'Claude wrote a guide with no steps.');
