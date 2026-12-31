@@ -13,6 +13,8 @@ h2{font-size:20px;margin:28px 0 8px}
 p{margin:0 0 14px;text-wrap:pretty}
 .dim{color:var(--dim);font-size:16px}
 button,.btn{font:inherit;font-weight:700;min-height:56px;padding:12px 20px;border-radius:12px;border:2px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer;touch-action:manipulation}
+.btn{display:flex;align-items:center;text-decoration:none}
+.pick-one label{font-weight:400;margin:0}
 button.go{background:var(--ink);color:#fff}
 button:disabled{opacity:.45}
 button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:4px solid #5aa2ff;outline-offset:2px}

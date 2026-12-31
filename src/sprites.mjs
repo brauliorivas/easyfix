@@ -90,7 +90,10 @@ export class LocalDriver {
 
   async #start(name, files) {
     const dir = path.join(this.root, name);
-    for (const [file, data] of Object.entries(files)) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, file), data, { mode: 0o600 }); }
+    for (const [file, data] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), data, { mode: 0o600 });
+    }
     if (!this.ports.has(name)) {
       const port = await freePort();
       this.#children.push(spawn(process.execPath, [this.bundle, dir], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' }, stdio: ['ignore', 'inherit', 'inherit'] }));
@@ -98,6 +101,11 @@ export class LocalDriver {
     }
     await healthy(`http://127.0.0.1:${this.ports.get(name)}`);
     return `/on/${name}`; // The main app passes these paths on to the right process.
+  }
+  /** Copies stop when the main app stops, so one is started again when somebody opens it. */
+  async port(name) {
+    if (!this.ports.has(name) && fs.existsSync(path.join(this.root, name, 'config.json'))) await this.#start(name, {});
+    return this.ports.get(name);
   }
   create(name, files) { return this.#start(name, files); }
   update(name, files) { return this.#start(name, files); }

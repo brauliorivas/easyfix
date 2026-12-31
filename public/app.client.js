@@ -125,10 +125,13 @@ function askCode(wrong) {
   show(h('h1', {}, 'Enter the access code'), wrong && fail('That code didn’t work.'),
     h('form', { className: 'stack', onsubmit: (e) => { e.preventDefault(); key = input.value.trim(); localStorage.setItem(slot, key); boot(); } }, h('label', { htmlFor: 'code' }, 'Access code'), input, h('button', { className: 'go' }, 'Continue')));
 }
+const jobs = () => JSON.parse(localStorage.getItem('easyfix:jobs') ?? '[]');
+const remember = (job) => localStorage.setItem('easyfix:jobs', JSON.stringify([job, ...jobs()].slice(0, 5)));
 function front(state) {
   band();
   show(h('h1', {}, 'What are we doing today?'), h('p', {}, 'I’ll talk you through it, one step at a time, while your hands are busy.'),
     h('div', { className: 'pair' }, h('button', { className: 'choice setup', onclick: () => intake('setup') }, 'Set up'), h('button', { className: 'choice repair', onclick: () => intake('repair') }, 'Repair')),
+    jobs().length > 0 && [h('h2', {}, 'Your jobs'), h('div', { className: 'stack' }, jobs().map((j) => h('a', { className: 'btn', href: j.url }, `${j.mode === 'repair' ? 'Repair' : 'Set up'}: ${j.item}`)))],
     state.guides.length > 0 && h('h2', {}, 'Experts others have made'),
     state.guides.length > 0 && h('ul', {}, state.guides.map((g) => h('li', {}, `${g.item}: ${g.title}`))));
 }
@@ -164,7 +167,7 @@ function intake(mode) {
   const begin = async (guideId) => {
     const file = manual.files[0];
     const { jobId } = await api('start', { ...about(), guideId, manual: file && !guideId ? await base64(file) : undefined });
-    waiting(jobId, Boolean(guideId));
+    waiting(jobId, Boolean(guideId), about());
   };
   show(h('form', { onsubmit: (e) => { e.preventDefault(); busy(go, 'Looking for an expert…', async () => {
     if (!item.value.trim()) throw new Error('Say or type what you have first.');
@@ -185,12 +188,12 @@ function intake(mode) {
     h('p', { className: 'dim', style: 'margin-top:6px' }, 'Without one, I look for it online.'),
     go, note));
 }
-async function waiting(jobId, expert) {
+async function waiting(jobId, expert, { item, mode }) {
   show(h('h1', {}, 'Getting your own copy ready'), h('p', { role: 'status' }, expert ? 'I’m copying an expert that has done this before.' : 'I’m starting a private Sprite for this job.'));
   for (;;) {
     await new Promise((r) => setTimeout(r, 1200));
     let j; try { j = await api(`job?id=${jobId}`); } catch (e) { show(fail(e)); return; }
-    if (j.status === 'ready') return location.assign(j.url);
+    if (j.status === 'ready') { remember({ item, mode, url: j.url }); return location.assign(j.url); }
     if (j.status === 'failed') return show(h('h1', {}, 'That didn’t start'), fail(j.error), h('button', { onclick: () => boot() }, 'Back'));
   }
 }
@@ -235,11 +238,22 @@ function jobView() {
     photoView,
     h('p', { className: 'say' }, st.say),
     S.phase === 'confirm' && h('div', { className: 'warn' }, h('p', {}, st.check), h('div', { className: 'pair' }, h('button', { onclick: () => say('yes') }, 'Yes'), h('button', { onclick: () => say('no') }, 'No'))),
+    !photoView && (st.photos ?? []).slice(-1).map(earlier),
     (st.lessons ?? []).map((l) => h('p', { className: 'lesson' }, h('b', {}, l.kind === 'mistake' ? 'Someone got stuck here. ' : 'Tip. '), l.text)),
     last && h('div', { className: 'talk' }, last.heard && h('p', { className: 'me' }, `You: ${last.heard}`), last.say && h('p', {}, last.say), last.error && fail(last.error)),
     h('details', {}, h('summary', {}, 'All steps, or type instead'),
       h('form', { className: 'stack', onsubmit: (e) => { e.preventDefault(); const t = e.target.elements.typed.value.trim(); if (t) say(t); } }, h('label', { htmlFor: 'typed' }, 'Type to Easyfix'), h('input', { type: 'text', id: 'typed', name: 'typed', autocomplete: 'off' }), h('button', {}, 'Send')),
       h('ol', {}, S.plan.steps.map((s) => h('li', {}, s.title))), sources()));
+}
+/** A photo somebody marked on an earlier job. Kept after the first load, because the page redraws on every turn. */
+const loaded = new Map();
+function earlier({ file, label }) {
+  if (!loaded.has(file)) {
+    const img = h('img', { className: 'shot', alt: `${label}, circled in a photo from someone who did this before` });
+    loaded.set(file, h('figure', {}, img, h('figcaption', {}, `${label}, from someone who did this before`)));
+    api(`shared-photo?id=${file}`).then((r) => { img.src = `data:image/jpeg;base64,${r.photo}`; }, () => loaded.get(file).remove());
+  }
+  return loaded.get(file);
 }
 const sources = () => S.plan.sources?.length ? h('p', { className: 'dim' }, 'Based on: ', S.plan.sources.map((s, i) => [i ? ', ' : '', /^https?:/.test(s.url) ? h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, s.title) : s.title]).flat()) : null;
 
@@ -307,17 +321,22 @@ async function doneView() {
   try {
     const { markdown } = await api('preview');
     const picks = await Promise.all(S.photos.map(async (p) => {
-      const src = `data:image/jpeg;base64,${(await api(`photo?id=${p.id}`)).photo}`;
-      const box = h('input', { type: 'checkbox', value: p.id, name: 'photo' });
-      return h('label', {}, h('img', { className: 'shot', src, alt: `Your photo from step ${p.step + 1}` }), box, ' Share');
+      const raw = Uint8Array.from(atob((await api(`photo?id=${p.id}`)).photo), (c) => c.charCodeAt(0));
+      const { canvas } = await shrink(new Blob([raw], { type: 'image/jpeg' }));
+      if (p.box) circle(canvas, p.box);
+      canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', `Your photo from step ${p.step + 1}`);
+      const tick = h('input', { type: 'checkbox' });
+      return { view: h('label', {}, canvas, tick, ' Share'), tick, id: p.id, canvas };
     }));
+    const manual = S.hasManual && h('input', { type: 'checkbox', id: 'share-manual' });
     const note = h('div', { 'aria-live': 'polite' });
     const button = h('button', { className: 'go wide', onclick: async () => {
       button.disabled = true; button.textContent = 'Sharing…'; note.replaceChildren();
-      try { const r = await api('share', { photos: [...document.querySelectorAll('[name=photo]:checked')].map((c) => c.value) }); S.shared = r.shared; doneView(); } catch (e) { note.replaceChildren(fail(e)); button.disabled = false; button.textContent = 'Share this guide'; }
+      try { const r = await api('share', { manual: Boolean(manual?.checked), photos: picks.filter((p) => p.tick.checked).map((p) => ({ id: p.id, marked: p.canvas.toDataURL('image/jpeg', 0.88).split(',')[1] })) }); S.shared = r.shared; doneView(); } catch (e) { note.replaceChildren(fail(e)); button.disabled = false; button.textContent = 'Share this guide'; }
     } }, 'Share this guide');
-    shareView = h('div', {}, start, h('p', {}, 'Share it so the next person starts with what you learned? Only the text below is shared, never our conversation.'), h('pre', { tabIndex: 0 }, markdown),
-      picks.length > 0 && [h('h2', {}, 'Photos to include'), h('div', { className: 'pick' }, picks)], h('div', { style: 'height:18px' }), button, note, h('p', { className: 'dim', style: 'margin-top:14px' }, 'Not now? Just close this page. Your copy stays private.'));
+    shareView = h('div', {}, start, h('p', {}, 'Share it so the next person starts with what you learned? This text is shared, plus anything you tick. Our conversation never is.'), h('pre', { tabIndex: 0 }, markdown),
+      picks.length > 0 && [h('h2', {}, 'Photos to include'), h('div', { className: 'pick' }, picks.map((p) => p.view))],
+      manual && h('p', { className: 'pick-one' }, h('label', {}, manual, ' Save the manual to Box too')), h('div', { style: 'height:18px' }), button, note, h('p', { className: 'dim', style: 'margin-top:14px' }, 'Not now? Just close this page. Your copy stays private.'));
     show(shareView);
   } catch (e) { show(start, fail(e)); }
 }

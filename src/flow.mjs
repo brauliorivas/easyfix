@@ -93,9 +93,11 @@ export function seen(job, r) {
 }
 
 /** Exactly what is shared: steps and lessons. No conversation, no problem text, and photos only if they were picked. */
-export function shareable(job) {
+export function shareable(job, photos = []) {
   const steps = job.plan.steps.map((s, i) => ({
-    ...s, lessons: [...(s.lessons ?? []), ...job.lessons.filter((l) => l.step === i).map(({ kind, text }) => ({ kind, text }))].slice(-6),
+    ...s, lessons: [...(s.lessons ?? []), ...job.lessons.filter((l) => l.step === i).map(({ kind, text }) => ({ kind, text }))]
+      .slice(-6),
+    photos: [...(s.photos ?? []), ...photos.filter((p) => p.step === i).map(({ file, label }) => ({ file, label }))].slice(-3),
   }));
   const { item, title, powered, basis, sources } = job.plan;
   return { mode: job.mode, item, title, powered, basis, sources, steps };

@@ -48,6 +48,7 @@ function jpeg(b64) {
   }
   throw new HttpError(400, "That photo can't be read.");
 }
+const PHOTO_ID = /^[a-f0-9]{10}$/;
 const json = (b) => { try { return JSON.parse(b.toString() || '{}'); } catch { throw new HttpError(400, 'Not valid JSON.'); } };
 
 const common = {
@@ -74,14 +75,16 @@ function mainRoutes() {
     save();
   }
 
-  async function publish(j, guide, photos) {
+  async function publish(j, guide, photos, manual) {
     const known = guides[j.guideId ?? j.newGuideId];
     // Kept on the job, so sharing again after a failure continues the same guide.
     const guideId = known ? (j.guideId ?? j.newGuideId) : (j.newGuideId ??= `${slug(guide.item)}-${id(5)}`);
     save();
     const g = known ?? { sprite: `easyfix-x-${guideId}`, jobs: 0 };
-    const folder = await library.store(guideId, guide, photos);
-    const f = files({ role: 'expert', name: g.sprite, guideId }, { 'guide.json': JSON.stringify(guide, null, 2) });
+    const folder = await library.store(guideId, guide, photos, manual);
+    const f = files({ role: 'expert', name: g.sprite, guideId }, {
+      'guide.json': JSON.stringify(guide, null, 2), ...Object.fromEntries(photos.map((p) => [`shared/${p.file}.jpg`, p.data])),
+    });
     // Built from the shared guide alone, never from the person's copy, so nothing private can come along.
     const url = g.url ? await driver.update(g.sprite, f) : await driver.create(g.sprite, f);
     const checkpoint = await driver.checkpoint(g.sprite, `${guide.title} after ${g.jobs + 1} job(s)`);
@@ -128,8 +131,11 @@ function mainRoutes() {
       'POST /api/publish': async (b, req) => {
         const r = json(b), j = jobs[r.jobId];
         if (!j || !sameSecret(req.headers['x-easyfix-key'], j.key)) throw new HttpError(403, 'Unknown job.');
-        const photos = (r.photos ?? []).slice(0, 10).map((p) => ({ step: Number(p.step) || 0, data: jpeg(p.data).data }));
-        const done = publishing.then(() => publish(j, r.guide, photos));
+        const photos = (r.photos ?? []).map((p) => {
+          if (!PHOTO_ID.test(p.file)) throw new HttpError(400, 'Bad photo name.');
+          return { file: p.file, step: Number(p.step) || 0, data: jpeg(p.data).data };
+        });
+        const done = publishing.then(() => publish(j, r.guide, photos, r.manual ? Buffer.from(r.manual, 'base64') : null));
         publishing = done.catch(() => {});
         return done;
       },
@@ -162,8 +168,8 @@ function machineRoutes() {
 
   const view = () => ({
     role: 'machine', mode: job.mode, item: job.plan?.item ?? job.item, phase: job.phase, error: job.error, step: job.step, fromExpert: Boolean(job.guideId),
-    plan: job.plan && { title: job.plan.title, basis: job.plan.basis, sources: job.plan.sources, steps: job.plan.steps.map(({ title, say, check, hazard, lessons }) => ({ title, say, check, hazard, lessons })) },
-    photos: job.photos.map(({ id: pid, step }) => ({ id: pid, step })), shared: job.shared,
+    plan: job.plan && { title: job.plan.title, basis: job.plan.basis, sources: job.plan.sources, steps: job.plan.steps.map(({ title, say, check, hazard, lessons, photos }) => ({ title, say, check, hazard, lessons, photos })) },
+    photos: job.photos, hasManual: fs.existsSync(at('manual.pdf')), shared: job.shared,
   });
   const voiced = async (say, extra = {}) => {
     let audio = null, voiceError;
@@ -207,15 +213,26 @@ function machineRoutes() {
         if (!p) throw new HttpError(404, 'No such photo.');
         return { photo: fs.readFileSync(at(`photos/${p.id}.jpg`)).toString('base64') };
       },
+      // A marked photo that came with the expert this copy was forked from.
+      'GET /api/shared-photo': async (_b, req) => {
+        const f = new URL(req.url, 'http://x').searchParams.get('id');
+        if (!PHOTO_ID.test(f) || !fs.existsSync(at(`shared/${f}.jpg`))) throw new HttpError(404, 'No such photo.');
+        return { photo: fs.readFileSync(at(`shared/${f}.jpg`)).toString('base64') };
+      },
       'GET /api/preview': async () => { if (job.phase !== 'done') throw new HttpError(409, 'Finish the job first.'); return { markdown: asMarkdown(flow.shareable(job)) }; },
       'POST /api/share': async (b) => oneAtATime(async () => {
         if (job.phase !== 'done') throw new HttpError(409, 'Finish the job first.');
         if (job.shared) return { shared: job.shared };
-        const wanted = new Set(json(b).photos ?? []);
-        const photos = job.photos.filter((p) => wanted.has(p.id)).map((p) => ({ step: p.step, data: fs.readFileSync(at(`photos/${p.id}.jpg`)).toString('base64') }));
+        const asked = json(b);
+        // The page draws the circle, so the picked photos come back from it already marked.
+        const photos = (asked.photos ?? []).slice(0, 10).flatMap(({ id: pid, marked }) => {
+          const p = job.photos.find((x) => x.id === pid);
+          return p ? [{ file: p.id, step: p.step, label: p.label, data: jpeg(marked).data.toString('base64') }] : [];
+        });
+        const manual = asked.manual && fs.existsSync(at('manual.pdf')) ? fs.readFileSync(at('manual.pdf')).toString('base64') : undefined;
         const r = await fetch(`${config.main}/api/publish`, {
           method: 'POST', headers: { 'content-type': 'application/json', 'x-easyfix-key': config.key },
-          body: JSON.stringify({ jobId: job.jobId, guide: flow.shareable(job), photos }), signal: AbortSignal.timeout(280_000),
+          body: JSON.stringify({ jobId: job.jobId, guide: flow.shareable(job, photos), photos, manual }), signal: AbortSignal.timeout(280_000),
         });
         const out = await r.json();
         if (!r.ok) throw new HttpError(502, `Sharing failed: ${out.error}`);
@@ -253,7 +270,7 @@ const server = http.createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
     const on = app.driver?.kind === 'local' && /^\/on\/([\w-]+)(\/.*)?$/.exec(req.url);
     if (on) {
-      const port = app.driver.ports.get(on[1]);
+      const port = await app.driver.port(on[1]);
       if (!port) return send(404, 'text/plain', 'This copy is no longer running.');
       if (!on[2]) { res.writeHead(302, { location: `${req.url}/` }); return res.end(); }
       const up = http.request({ host: '127.0.0.1', port, path: on[2], method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });

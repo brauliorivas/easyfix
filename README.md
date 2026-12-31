@@ -14,10 +14,10 @@ A hands-free voice companion that helps you set up or repair something. Every fi
 |---|---|
 | Main Sprite | The front page and the library. Creates the other Sprites. |
 | Machine Sprite | One person's private copy: progress, photos and conversation. |
-| Expert Sprite | A finished guide with nothing private in it. Its checkpoint is what others fork. |
+| Expert Sprite | A finished guide with the lessons and marked photos people chose to share. Its checkpoint is what others fork. |
 | Claude | Understands you, writes the guide, reads photos and finds the part. |
 | Deepgram | Hears you and speaks. The connector is HTTP only, so the page sends one clip at each pause. |
-| Box | Keeps each guide, and the photos you picked. |
+| Box | Keeps each guide, plus the marked photos and manual you chose to share. |
 | Pinecone | Matches what you have to an expert, and what you say to earlier lessons. |
 
 All four services go through Fly.io connectors, so no provider key is on a Sprite.
@@ -34,15 +34,11 @@ You need connectors for Claude, Deepgram, Box and Pinecone that allow Sprites wh
 git clone https://github.com/brauliorivas/fixit easyfix-src && easyfix-src/scripts/install.sh
 ```
 
-This starts the app, tests every connector and shows where your access code is. Then make the Sprite's URL public. The page needs HTTPS for the microphone, and the access code protects your credit.
+This tests every connector, starts the app and shows where your access code is. Then make the Sprite's URL public. The page needs HTTPS for the microphone, and the access code protects your credit.
 
-To give each job its own Sprite, create a Sprites token limited to the name prefix `easyfix`, set it as `EASYFIX_SPRITES_TOKEN` in `~/easyfix/data/.env`, and run the install script again. Fly.io's connectors can't wrap its own Sprites API, so this is the one secret the main Sprite holds. The other Sprites never get it.
+To give each job its own Sprite, create a Sprites token (tokens limited to certain names can't control Sprites 2, so it needs full access), set it as `EASYFIX_SPRITES_TOKEN` in `~/easyfix/data/.env`, and run the install script again. Fly.io's connectors can't wrap its own Sprites API, so this is the one secret the main Sprite holds. The other Sprites never get it.
 
 All settings are environment variables, listed in [.env.example](.env.example).
-
-## Test
-
-The project uses pnpm. `pnpm install && pnpm test` runs the whole flow against stand-in services, including the page in Chrome with a recording as the microphone.
 
 ## Limits
 

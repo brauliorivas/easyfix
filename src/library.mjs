@@ -87,11 +87,12 @@ export class Library {
     return j.entries?.[0]?.id;
   }
 
-  async store(guideId, guide, photos = []) {
+  async store(guideId, guide, photos = [], manual = null) {
     const folder = await this.#folder(await this.#folder('0', 'Easyfix library'), guideId);
     await this.#upload(folder, 'guide.json', JSON.stringify(guide, null, 2));
     await this.#upload(folder, 'guide.md', asMarkdown(guide));
-    for (const [i, p] of photos.entries()) await this.#upload(folder, `step-${p.step + 1}-photo-${i + 1}.jpg`, p.data);
+    for (const p of photos) await this.#upload(folder, `step-${p.step + 1}-${p.file}.jpg`, p.data);
+    if (manual) await this.#upload(folder, 'manual.pdf', manual);
     return folder;
   }
 }
