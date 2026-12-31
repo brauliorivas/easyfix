@@ -1,0 +1,278 @@
+// One app, three roles, chosen by data/config.json:
+//   main     the front page, the library and the maker of other Sprites
+//   machine  one person's private copy, which guides the job
+//   expert   a finished guide with nothing private in it, kept to be forked
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import page from '../public/index.html';
+import css from '../public/style.css';
+import client from '../public/app.client.js';
+import { ACCESS_CODE, DATA, HOST, PORT, SPRITES_TOKEN } from './config.mjs';
+import { Gateway } from './gateway.mjs';
+import { Brain } from './brain.mjs';
+import { Library, asMarkdown } from './library.mjs';
+import { SpritesDriver, LocalDriver, files } from './sprites.mjs';
+import { doctor } from './doctor.mjs';
+import * as flow from './flow.mjs';
+import { HttpError, id, readJson, sameSecret, secret, slug, writeJson } from './util.mjs';
+
+if (process.argv.includes('--doctor')) process.exit(await doctor());
+
+const SELF = fileURLToPath(import.meta.url);
+const at = (f) => path.join(DATA, f);
+
+let config = readJson(at('config.json'));
+if (!config) {
+  config = { role: 'main', key: secret() };
+  writeJson(at('config.json'), config);
+  console.log(`Your access code is in ${at('config.json')}`);
+}
+if (config.role === 'main' && ACCESS_CODE) config.key = ACCESS_CODE;
+const gateway = new Gateway(), brain = new Brain(gateway), library = new Library(gateway);
+
+// ---------- shared by main and machine ----------
+const clip = (body, type) => {
+  if (body.length < 1000) throw new HttpError(400, 'That recording is empty.');
+  return gateway.listen(body, /^audio\/[\w.+-]+/.exec(type ?? '')?.[0] ?? 'audio/wav');
+};
+function jpeg(b64) {
+  const data = Buffer.from(String(b64 ?? ''), 'base64');
+  if (data[0] !== 0xff || data[1] !== 0xd8) throw new HttpError(400, 'Send the photo as a JPEG.');
+  for (let i = 2; i + 9 < data.length;) { // Read the size from the file itself, since the circle depends on it.
+    if (data[i] !== 0xff) break;
+    const m = data[i + 1];
+    if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { data, height: data.readUInt16BE(i + 5), width: data.readUInt16BE(i + 7) };
+    i += 2 + data.readUInt16BE(i + 2);
+  }
+  throw new HttpError(400, "That photo can't be read.");
+}
+const json = (b) => { try { return JSON.parse(b.toString() || '{}'); } catch { throw new HttpError(400, 'Not valid JSON.'); } };
+
+const common = {
+  'POST /api/listen': async (b, req) => clip(b, req.headers['content-type']),
+};
+
+// ---------- main ----------
+function mainRoutes() {
+  const guides = readJson(at('guides.json'), {}), jobs = readJson(at('jobs.json'), {});
+  const save = () => { writeJson(at('guides.json'), guides); writeJson(at('jobs.json'), jobs); };
+  const driver = SPRITES_TOKEN ? new SpritesDriver({ token: SPRITES_TOKEN, bundle: SELF }) : new LocalDriver({ root: at('local'), bundle: SELF });
+  for (const j of Object.values(jobs)) if (j.status === 'starting') Object.assign(j, { status: 'failed', error: 'The app restarted while this was starting. Please try again.' });
+  let publishing = Promise.resolve();
+
+  async function start(jobId, { mode, item, problem, guideId, manual }, host) {
+    const j = jobs[jobId], expert = guideId && guides[guideId];
+    const name = `easyfix-m-${jobId}`;
+    const cfg = { role: 'machine', name, jobId, key: j.key, main: host, start: { mode, item, problem, guideId: expert ? guideId : null } };
+    const extra = manual ? { 'manual.pdf': manual } : {};
+    try {
+      j.url = expert ? await driver.fork(expert.sprite, expert.checkpoint, name, files(cfg)) : await driver.create(name, files(cfg, extra));
+      j.status = 'ready';
+    } catch (e) { console.error(e); j.status = 'failed'; j.error = e.message; }
+    save();
+  }
+
+  async function publish(j, guide, photos) {
+    const known = guides[j.guideId ?? j.newGuideId];
+    // Kept on the job, so sharing again after a failure continues the same guide.
+    const guideId = known ? (j.guideId ?? j.newGuideId) : (j.newGuideId ??= `${slug(guide.item)}-${id(5)}`);
+    save();
+    const g = known ?? { sprite: `easyfix-x-${guideId}`, jobs: 0 };
+    const folder = await library.store(guideId, guide, photos);
+    const f = files({ role: 'expert', name: g.sprite, guideId }, { 'guide.json': JSON.stringify(guide, null, 2) });
+    // Built from the shared guide alone, never from the person's copy, so nothing private can come along.
+    const url = g.url ? await driver.update(g.sprite, f) : await driver.create(g.sprite, f);
+    const checkpoint = await driver.checkpoint(g.sprite, `${guide.title} after ${g.jobs + 1} job(s)`);
+    guides[guideId] = { ...g, url, checkpoint, jobs: g.jobs + 1, item: guide.item, title: guide.title, mode: guide.mode, folder };
+    save();
+    await library.index(guideId, guide, g.jobs + 1);
+    return { guideId, url, folder: `https://app.box.com/folder/${folder}` };
+  }
+
+  return {
+    driver,
+    routes: {
+      ...common,
+      'GET /api/state': async () => ({ role: 'main', driver: driver.kind, guides: Object.entries(guides).map(([guideId, g]) => ({ guideId, item: g.item, title: g.title, mode: g.mode, jobs: g.jobs })) }),
+      'GET /api/check': async () => ({ driver: driver.kind, connectors: Object.keys(await gateway.connectors(true)) }),
+      'POST /api/label': async (b) => brain.label(jpeg(json(b).photo)),
+      'POST /api/find': async (b) => {
+        const { item, problem = '', mode } = json(b);
+        const hits = await library.find(`${mode === 'repair' ? 'Repair' : 'Set up'} ${item} ${problem}`, mode);
+        return { guides: hits.filter((h) => guides[h.guide_id]).map((h) => ({ guideId: h.guide_id, item: h.item, title: h.title, lessons: h.lessons, jobs: h.jobs })) };
+      },
+      'POST /api/start': async (b, req) => {
+        const r = json(b);
+        const item = String(r.item ?? '').trim().slice(0, 200);
+        if (!item) throw new HttpError(400, 'Say or type what you have first.');
+        if (r.guideId && !guides[r.guideId]) throw new HttpError(404, "That expert isn't here any more.");
+        const manual = r.manual ? Buffer.from(r.manual, 'base64') : null;
+        if (manual && manual.subarray(0, 5).toString() !== '%PDF-') throw new HttpError(400, 'The manual has to be a PDF.');
+        const jobId = id(10);
+        jobs[jobId] = { status: 'starting', key: secret(), guideId: r.guideId ?? null, at: new Date().toISOString() };
+        save();
+        const host = `${driver.kind === 'local' ? 'http' : 'https'}://${driver.kind === 'local' ? `127.0.0.1:${PORT}` : req.headers.host}`;
+        start(jobId, { mode: r.mode === 'repair' ? 'repair' : 'setup', item, problem: String(r.problem ?? '').slice(0, 500), guideId: r.guideId, manual }, host);
+        return { jobId };
+      },
+      'GET /api/job': async (_b, req) => {
+        const j = jobs[new URL(req.url, 'http://x').searchParams.get('id')];
+        if (!j) throw new HttpError(404, 'No such job.');
+        return j.status === 'ready' ? { status: 'ready', url: `${j.url}/#key=${j.key}` } : { status: j.status, error: j.error };
+      },
+    },
+    // Called by a machine Sprite with its own key, after the person tapped Share.
+    open: {
+      'POST /api/publish': async (b, req) => {
+        const r = json(b), j = jobs[r.jobId];
+        if (!j || !sameSecret(req.headers['x-easyfix-key'], j.key)) throw new HttpError(403, 'Unknown job.');
+        const photos = (r.photos ?? []).slice(0, 10).map((p) => ({ step: Number(p.step) || 0, data: jpeg(p.data).data }));
+        const done = publishing.then(() => publish(j, r.guide, photos));
+        publishing = done.catch(() => {});
+        return done;
+      },
+    },
+  };
+}
+
+// ---------- machine ----------
+function machineRoutes() {
+  let job = readJson(at('job.json'));
+  if (!job || job.jobId !== config.jobId) {
+    // guide.json is only here when this Sprite was forked from an expert.
+    const known = config.start.guideId ? readJson(at('guide.json')) : null;
+    job = { jobId: config.jobId, ...flow.newJob({ ...config.start, plan: known }) };
+  }
+  const save = () => writeJson(at('job.json'), job);
+  save();
+  let queue = Promise.resolve();
+  const oneAtATime = (fn) => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
+
+  let planning = null;
+  const plan = () => planning ??= (async () => {
+    job.error = null;
+    try {
+      flow.begin(job, await brain.plan(job, fs.existsSync(at('manual.pdf')) ? fs.readFileSync(at('manual.pdf')) : null));
+    } catch (e) { console.error(e); job.error = e.message; }
+    save(); planning = null;
+  })();
+  if (job.phase === 'planning') plan();
+
+  const view = () => ({
+    role: 'machine', mode: job.mode, item: job.plan?.item ?? job.item, phase: job.phase, error: job.error, step: job.step, fromExpert: Boolean(job.guideId),
+    plan: job.plan && { title: job.plan.title, basis: job.plan.basis, sources: job.plan.sources, steps: job.plan.steps.map(({ title, say, check, hazard, lessons }) => ({ title, say, check, hazard, lessons })) },
+    photos: job.photos.map(({ id: pid, step }) => ({ id: pid, step })), shared: job.shared,
+  });
+  const voiced = async (say, extra = {}) => {
+    let audio = null, voiceError;
+    if (say) try { audio = (await gateway.speak(say)).toString('base64'); } catch (e) { console.error(e); voiceError = e.message; }
+    return { ...extra, say, audio, voiceError, state: view() };
+  };
+  const turn = (text, extra) => oneAtATime(async () => {
+    const r = await flow.hear(job, text, async (t) => brain.turn(job, t, await library.related(t, job.guideId).catch((e) => { console.error(e); return []; })));
+    save();
+    return voiced(r.say, { ...extra, heard: text, askPhoto: r.askPhoto });
+  });
+
+  return {
+    routes: {
+      ...common,
+      'GET /api/state': async () => view(),
+      'POST /api/retry': async () => { if (job.phase === 'planning') plan(); return view(); },
+      'POST /api/hello': async () => voiced(job.phase === 'guiding' ? `${job.guideId ? "Hi. Someone has done this before, so I'll share what they learned." : "Hi. I'm listening, so just talk to me."} ${flow.stepSpeech(job)}` : null),
+      'POST /api/turn': async (b, req) => {
+        if (/json/.test(req.headers['content-type'] ?? '')) return turn(String(json(b).text ?? '').slice(0, 1000));
+        const h = await clip(b, req.headers['content-type']);
+        // Quiet noise often comes back as a stray word with low confidence.
+        if (!h.text || h.confidence < 0.45) return { heard: '', say: null, state: view() };
+        return turn(h.text, { confidence: h.confidence });
+      },
+      'POST /api/photo': async (b) => {
+        const image = jpeg(json(b).photo);
+        return oneAtATime(async () => {
+          if (!['guiding', 'confirm'].includes(job.phase)) throw new HttpError(409, "I can't look at a photo right now.");
+          const r = await brain.photo(job, image);
+          const say = flow.seen(job, r), pid = id(10);
+          fs.mkdirSync(at('photos'), { recursive: true });
+          fs.writeFileSync(at(`photos/${pid}.jpg`), image.data, { mode: 0o600 });
+          job.photos.push({ id: pid, step: job.step, box: r.box, label: r.label });
+          save();
+          return voiced(say, { box: r.box, label: r.label, width: image.width, height: image.height });
+        });
+      },
+      'GET /api/photo': async (_b, req) => {
+        const p = job.photos.find((x) => x.id === new URL(req.url, 'http://x').searchParams.get('id'));
+        if (!p) throw new HttpError(404, 'No such photo.');
+        return { photo: fs.readFileSync(at(`photos/${p.id}.jpg`)).toString('base64') };
+      },
+      'GET /api/preview': async () => { if (job.phase !== 'done') throw new HttpError(409, 'Finish the job first.'); return { markdown: asMarkdown(flow.shareable(job)) }; },
+      'POST /api/share': async (b) => oneAtATime(async () => {
+        if (job.phase !== 'done') throw new HttpError(409, 'Finish the job first.');
+        if (job.shared) return { shared: job.shared };
+        const wanted = new Set(json(b).photos ?? []);
+        const photos = job.photos.filter((p) => wanted.has(p.id)).map((p) => ({ step: p.step, data: fs.readFileSync(at(`photos/${p.id}.jpg`)).toString('base64') }));
+        const r = await fetch(`${config.main}/api/publish`, {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-easyfix-key': config.key },
+          body: JSON.stringify({ jobId: job.jobId, guide: flow.shareable(job), photos }), signal: AbortSignal.timeout(280_000),
+        });
+        const out = await r.json();
+        if (!r.ok) throw new HttpError(502, `Sharing failed: ${out.error}`);
+        job.shared = out; save();
+        return { shared: out };
+      }),
+    },
+    open: {},
+  };
+}
+
+// ---------- expert ----------
+const expertRoutes = () => {
+  return { routes: {}, open: { 'GET /api/state': async () => ({ role: 'expert', guide: readJson(at('guide.json')) }) } };
+};
+
+const app = { main: mainRoutes, machine: machineRoutes, expert: expertRoutes }[config.role]();
+
+const STATIC = { '/': ['text/html', page], '/style.css': ['text/css', css], '/app.js': ['text/javascript', client] };
+const MAX = 34 * 1024 * 1024;
+
+async function readBody(req) {
+  const parts = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > MAX) throw new HttpError(413, 'That file is too large.'); parts.push(c); }
+  return Buffer.concat(parts);
+}
+
+const server = http.createServer(async (req, res) => {
+  const send = (status, type, body) => {
+    res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+      'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; script-src 'self' blob:; frame-ancestors 'none'" });
+    res.end(body);
+  };
+  try {
+    const { pathname } = new URL(req.url, 'http://x');
+    const on = app.driver?.kind === 'local' && /^\/on\/([\w-]+)(\/.*)?$/.exec(req.url);
+    if (on) {
+      const port = app.driver.ports.get(on[1]);
+      if (!port) return send(404, 'text/plain', 'This copy is no longer running.');
+      if (!on[2]) { res.writeHead(302, { location: `${req.url}/` }); return res.end(); }
+      const up = http.request({ host: '127.0.0.1', port, path: on[2], method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+      up.on('error', () => (res.headersSent ? res.destroy() : send(502, 'text/plain', 'This copy is not answering.')));
+      return req.pipe(up);
+    }
+    if (pathname === '/health') return send(200, 'application/json', JSON.stringify({ ok: true, role: config.role }));
+    if (req.method === 'GET' && STATIC[pathname]) return send(200, ...STATIC[pathname]);
+    const route = `${req.method} ${pathname}`;
+    const open = app.open[route];
+    const handler = open ?? app.routes[route];
+    if (!handler) throw new HttpError(404, 'Not found.');
+    if (!open && !sameSecret(req.headers['x-easyfix-key'], config.key)) throw new HttpError(401, 'Enter the access code.');
+    send(200, 'application/json', JSON.stringify(await handler(await readBody(req), req)));
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) console.error(e);
+    if (!res.headersSent) send(e.status ?? 500, 'application/json', JSON.stringify({ error: e instanceof HttpError ? e.message : 'Something went wrong here.' }));
+  }
+});
+server.requestTimeout = 0;
+server.listen(PORT, HOST, () => console.log(`Easyfix (${config.role}) on ${PORT}`));
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { app.driver?.stop?.(); process.exit(0); });

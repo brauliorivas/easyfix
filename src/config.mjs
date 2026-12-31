@@ -1,0 +1,21 @@
+// Every setting comes from an environment variable. They can also be put in <data folder>/.env; see .env.example.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+export const DATA = path.resolve(args[0] ?? process.env.EASYFIX_DATA ?? '.data');
+const envFile = path.join(DATA, '.env');
+if (fs.existsSync(envFile)) process.loadEnvFile(envFile); // Variables that are already set win.
+
+const env = process.env;
+export const PORT = Number(env.PORT ?? 8080);
+export const HOST = env.HOST ?? '0.0.0.0';
+export const ACCESS_CODE = env.EASYFIX_CODE ?? '';
+export const SPRITES_TOKEN = env.EASYFIX_SPRITES_TOKEN ?? '';
+export const MODEL = env.EASYFIX_MODEL ?? 'claude-haiku-5-5';
+export const VISION_MODEL = env.EASYFIX_VISION_MODEL ?? MODEL;
+export const INDEX = env.EASYFIX_INDEX ?? 'easyfix';
+export const MIN_SCORE = Number(env.EASYFIX_MIN_SCORE ?? 0.3);
+export const GATEWAY_LISTS = env.EASYFIX_GATEWAY_LIST
+  ? [env.EASYFIX_GATEWAY_LIST]
+  : ['http://sprite.internal/v1/gateway/list', 'https://api.sprites.dev/v1/gateway/list'];

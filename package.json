@@ -1,0 +1,29 @@
+{
+  "name": "easyfix",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A hands-free voice companion that helps you set up or repair things, on Fly.io Sprites.",
+  "scripts": {
+    "build": "esbuild src/server.mjs --bundle --platform=node --target=node22 --format=esm --loader:.html=text --loader:.sh=text --loader:.css=text --loader:.client.js=text --outfile=dist/easyfix.mjs --banner:js=\"import{createRequire as __cr}from'module';const require=__cr(import.meta.url);\"",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "start": "node dist/easyfix.mjs",
+    "doctor": "node dist/easyfix.mjs --doctor"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.50.0"
+  },
+  "packageManager": "pnpm@10.18.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
