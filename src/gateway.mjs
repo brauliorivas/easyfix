@@ -1,6 +1,6 @@
 // Every outside service is called through Fly.io's connector gateway, so no provider key is on the Sprite.
 import Anthropic from '@anthropic-ai/sdk';
-import { GATEWAY_LISTS, VOICE } from './config.mjs';
+import { GATEWAY_LISTS, VOICE, KEYTERMS } from './config.mjs';
 import { HttpError, sleep } from './util.mjs';
 
 const ALIASES = { claude: ['anthropic', 'claude'], deepgram: ['deepgram'], box: ['box'], pinecone: ['pinecone'] };
@@ -58,7 +58,7 @@ export class Gateway {
 
   /** The connector is HTTP only, so the page sends one clip per pause instead of a live stream. */
   async listen(audio, type) {
-    const r = await this.request('deepgram', 'POST', '/v1/listen?model=nova-3&language=en&smart_format=true', { body: audio, headers: { 'content-type': type } });
+    const r = await this.request('deepgram', 'POST', `/v1/listen?model=nova-3&language=en&smart_format=true${KEYTERMS.map((t) => `&keyterm=${encodeURIComponent(t)}`).join('')}`, { body: audio, headers: { 'content-type': type } });
     const alt = (await r.json()).results?.channels?.[0]?.alternatives?.[0] ?? {};
     return { text: (alt.transcript ?? '').trim(), confidence: alt.confidence ?? 0 };
   }

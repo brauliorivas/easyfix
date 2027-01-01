@@ -113,7 +113,8 @@ mode: setup for installing, assembling, connecting or learning to use something.
 item: the thing itself, with brand and model if they said it. goal: what they want to do, as a short phrase. Keep their words and don't add facts. Use an empty string for what they haven't said.
 It came from speech recognition, so if a brand or product name looks misheard and you recognize the real one, write the real one.
 known: model if the brand and the model or product name are known, brand if only the brand is, kind if only the kind of thing is, nothing if not even that.
-say: one short spoken sentence. If you know the item, say back what you'll do together and ask if that's right. If you don't, ask what it is.`);
+If they don't name the thing but what they want makes it clear, use the kind, such as robot vacuum with mop.
+say: one short spoken sentence. If you know the item, only say back the goal and the item, and ask if that's right, such as "So we fill the water tank of your TCL robot vacuum, right?" No instructions and no other question. If you don't know it, ask what it is.`);
   }
 
   /** `quick` skips the manual search, for when the person is waiting in the middle of a conversation. */
@@ -216,7 +217,7 @@ lesson: only for a mistake that others could make too, in one sentence. Otherwis
     return this.#json('label', LABEL, [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.data.toString('base64') } },
       { type: 'text', text: `Work out which product this is, from the product itself, its label or its box.${item || goal ? ` They said: ${JSON.stringify({ item, goal })}.` : ''}
-item: brand, model and kind of product, as a short phrase, such as "TCL Sweeva 2000M robot vacuum". Copy names and numbers exactly as printed. Leave out what you can't read or don't recognize, and never guess a model.
+item: brand, model and kind of product, as a short phrase, such as "TCL Sweeva 2000M robot vacuum". Copy names and numbers exactly as printed. Without a readable brand, give only the kind, such as "TV remote control". No comments about what is missing, and never guess a brand or model.
 found: true if the photo tells you at least the brand or the kind of product.` },
     ], { model: VISION_MODEL });
   }
