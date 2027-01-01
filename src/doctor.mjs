@@ -7,7 +7,7 @@ import { Library } from './library.mjs';
 import { sleep } from './util.mjs';
 
 export async function doctor() {
-  const gw = new Gateway(), lib = new Library(gw);
+  const gw = new Gateway(), lib = new Library(gw, 'check');
   let failed = 0;
   const check = async (name, fn) => {
     const t = Date.now();

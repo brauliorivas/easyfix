@@ -2,11 +2,12 @@
 import { INDEX, MIN_SCORE } from './config.mjs';
 import { HttpError, sleep } from './util.mjs';
 
-const NS = 'library';
+// Everything Easyfix saves in Box is inside this one folder. In Pinecone it has its own index.
+const BOX_FOLDER = 'easyfix';
 const PINE = { 'x-pinecone-api-version': '2025-04' };
 
 export class Library {
-  constructor(gateway) { this.gw = gateway; }
+  constructor(gateway, namespace = 'library') { this.gw = gateway; this.ns = namespace; }
 
   async ensureIndex() {
     const r = await this.gw.request('pinecone', 'GET', `/indexes/${INDEX}`, { headers: PINE, ok: [404] });
@@ -24,7 +25,7 @@ export class Library {
   }
 
   async #search(text, filter, top_k, fields) {
-    const r = await this.gw.request('pinecone', 'POST', `/indexes/${INDEX}/records/namespaces/${NS}/search`, {
+    const r = await this.gw.request('pinecone', 'POST', `/indexes/${INDEX}/records/namespaces/${this.ns}/search`, {
       headers: PINE, ok: [404], body: { query: { inputs: { text }, top_k, filter }, fields },
     });
     if (r.status === 404) return []; // Nothing has been shared yet.
@@ -53,7 +54,7 @@ export class Library {
       ...lessons.map((l, i) => ({ _id: `${guideId}-lesson-${i + 1}`, ...base, kind: 'lesson', step: l.step, text: `${l.kind} at "${l.title}": ${l.text}` })),
     ];
     for (let i = 0; i < records.length; i += 90) {
-      await this.gw.request('pinecone', 'POST', `/indexes/${INDEX}/records/namespaces/${NS}/upsert`, {
+      await this.gw.request('pinecone', 'POST', `/indexes/${INDEX}/records/namespaces/${this.ns}/upsert`, {
         headers: { ...PINE, 'content-type': 'application/x-ndjson' }, body: records.slice(i, i + 90).map((r) => JSON.stringify(r)).join('\n'),
       });
     }
@@ -88,7 +89,7 @@ export class Library {
   }
 
   async store(guideId, guide, photos = [], manual = null) {
-    const folder = await this.#folder(await this.#folder('0', 'Easyfix library'), guideId);
+    const folder = await this.#folder(await this.#folder('0', BOX_FOLDER), guideId);
     await this.#upload(folder, 'guide.json', JSON.stringify(guide, null, 2));
     await this.#upload(folder, 'guide.md', asMarkdown(guide));
     for (const p of photos) await this.#upload(folder, `step-${p.step + 1}-${p.file}.jpg`, p.data);

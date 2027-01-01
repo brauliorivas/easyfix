@@ -38,6 +38,8 @@ This tests every connector, starts the app and shows where your access code is. 
 
 To give each job its own Sprite, create a Sprites token (tokens limited to certain names can't control Sprites 2, so it needs full access), set it as `EASYFIX_SPRITES_TOKEN` in `~/easyfix/data/.env`, and run the install script again. Fly.io's connectors can't wrap its own Sprites API, so this is the one secret the main Sprite holds. The other Sprites never get it.
 
+Everything it saves stays apart from your other data: one `easyfix` folder in Box and one `easyfix` index in Pinecone.
+
 All settings are environment variables, listed in [.env.example](.env.example).
 
 ## Limits
