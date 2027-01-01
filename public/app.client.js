@@ -277,6 +277,12 @@ function askCode(wrong) {
 }
 const jobs = () => JSON.parse(localStorage.getItem('easyfix:jobs') ?? '[]');
 const remember = (job) => localStorage.setItem('easyfix:jobs', JSON.stringify([job, ...jobs()].slice(0, 5)));
+/** Forgets the jobs whose Sprite was deleted. Resolves to true if there were any. */
+async function forgetGone() {
+  const gone = await Promise.all(jobs().map((j) => api(`job?id=${/easyfix-m-(\w+)/.exec(j.url)?.[1]}`).then(() => null, (e) => (e.status === 404 ? j.url : null))));
+  localStorage.setItem('easyfix:jobs', JSON.stringify(jobs().filter((j) => !gone.includes(j.url))));
+  return gone.some(Boolean);
+}
 const jobHash = (j) => `job=${encodeURIComponent(j.url.split('#')[0])}`;
 
 /** Listens for one sentence. Resolves to its text, or to an empty string if it wasn't clear. */
@@ -337,6 +343,7 @@ function home() {
     intake(r);
   };
   const { orb, note, run } = talker(async () => { note.replaceChildren(); await understand(await converse(orb, HELLO)); }, 'Tap to start talking');
+  const mine = h('div');
   show(h('div', { className: 'home' },
     h('h1', {}, 'What are we fixing?'),
     h('p', { className: 'dim' }, 'Tap once and we’ll talk from there. Turn your sound up.'),
@@ -344,7 +351,9 @@ function home() {
     h('form', { className: 'ask', onsubmit: (e) => { e.preventDefault(); const t = e.target.elements.q.value.trim(); if (t) run(() => understand(t)); } },
       h('input', { type: 'text', name: 'q', 'aria-label': 'Type what you want to do', placeholder: 'Or type it here', autocomplete: 'off' }), h('button', { className: 'go' }, 'Go')),
     h('div', { className: 'pair' }, h('button', { className: 'choice setup', onclick: () => intake({ mode: 'setup' }) }, 'Set up'), h('button', { className: 'choice repair', onclick: () => intake({ mode: 'repair' }) }, 'Repair')),
-    jobs().length > 0 && [h('h2', {}, 'Your jobs'), h('div', { className: 'stack' }, jobs().map((j) => h('a', { className: `row ${j.mode}`, href: `#${jobHash(j)}` }, h('b', {}, j.item), h('span', {}, j.problem || LABEL[j.mode]))))]));
+    mine));
+  const list = () => mine.replaceChildren(...(jobs().length ? [h('h2', {}, 'Your jobs'), h('div', { className: 'stack' }, jobs().map((j) => h('a', { className: `row ${j.mode}`, href: `#${jobHash(j)}` }, h('b', {}, j.item), h('span', {}, j.problem || LABEL[j.mode]))))] : []));
+  list(); forgetGone().then((some) => some && list(), () => {});
   prepare(HELLO).catch(() => {});
 }
 
