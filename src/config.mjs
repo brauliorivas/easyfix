@@ -14,6 +14,8 @@ export const ACCESS_CODE = env.EASYFIX_CODE ?? '';
 export const SPRITES_TOKEN = env.EASYFIX_SPRITES_TOKEN ?? '';
 export const MODEL = env.EASYFIX_MODEL ?? 'claude-haiku-5-5';
 export const VISION_MODEL = env.EASYFIX_VISION_MODEL ?? MODEL;
+// Aura 1 answers in about half a second. The Aura 2 voices took 3 to 4 seconds per step through the connector.
+export const VOICE = env.EASYFIX_VOICE ?? 'aura-asteria-en';
 export const INDEX = env.EASYFIX_INDEX ?? 'easyfix';
 export const MIN_SCORE = Number(env.EASYFIX_MIN_SCORE ?? 0.3);
 export const GATEWAY_LISTS = env.EASYFIX_GATEWAY_LIST
