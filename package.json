@@ -2,6 +2,7 @@
   "name": "easyfix",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "A hands-free voice companion that helps you set up or repair things, on Fly.io Sprites.",
   "scripts": {
