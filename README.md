@@ -4,9 +4,9 @@ A hands-free voice companion that helps you set up or repair something. Every fi
 
 1. Choose **Set up** or **Repair** on your phone and say what you have.
 2. If someone has already done it, you get your own fork of that expert. If not, Easyfix reads the manual first.
-3. It talks you through one step at a time. The microphone stays on, so your hands stay free.
-4. If you're stuck, show it a photo and it circles the part.
-5. When you finish, you choose whether to share the steps and lessons. That becomes an expert others can fork.
+3. It talks you through the steps, and you can ask anything, skip ahead or change your mind. The microphone stays on, so your hands stay free.
+4. If you're stuck, the camera opens in the page. Show it the part and it circles what you asked about.
+5. When you finish, you choose whether to share the steps and lessons. They go to the **Library**, which anyone using the app can search and start from.
 
 ## How it's built
 
@@ -22,7 +22,7 @@ A hands-free voice companion that helps you set up or repair something. Every fi
 
 All four services go through Fly.io connectors, so no provider key is on a Sprite.
 
-**Claude suggests and code decides.** `src/flow.mjs` owns the step order. A risky step needs a clear "yes", a powered item starts disconnected, and words like "smoke" or "shock" stop the job, whatever the model says.
+**Claude suggests and code decides.** `src/flow.mjs` owns the step order. A step that could hurt you needs a clear "yes", and can't be skipped. Words like "smoke" or "shock" stop the job, whatever the model says.
 
 An expert is built from the shared guide alone, never from someone's private copy.
 
@@ -50,6 +50,6 @@ All settings are environment variables, listed in [.env.example](.env.example).
 
 ## Limits
 
-- Circles can be wrong. Impossible ones are never drawn, and the words describe the part too.
+- Circles can be wrong, so the words describe the part too.
 - If no manual is found, the guide is general and the page says so.
 - English only. No live video, accounts or public uploads.

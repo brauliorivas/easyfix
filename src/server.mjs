@@ -51,6 +51,13 @@ function jpeg(b64) {
 const PHOTO_ID = /^[a-f0-9]{10}$/;
 const json = (b) => { try { return JSON.parse(b.toString() || '{}'); } catch { throw new HttpError(400, 'Not valid JSON.'); } };
 
+/** A marked photo somebody shared, kept as a file. */
+const sharedPhoto = (folder) => async (_b, req) => {
+  const f = new URL(req.url, 'http://x').searchParams.get('id');
+  if (!PHOTO_ID.test(f) || !fs.existsSync(at(`${folder}/${f}.jpg`))) throw new HttpError(404, 'No such photo.');
+  return { photo: fs.readFileSync(at(`${folder}/${f}.jpg`)).toString('base64') };
+};
+
 const common = {
   'POST /api/listen': async (b, req) => clip(b, req.headers['content-type']),
 };
@@ -90,17 +97,48 @@ function mainRoutes() {
     // Built from the shared guide alone, never from the person's copy, so nothing private can come along.
     const url = g.url ? await driver.update(g.sprite, f) : await driver.create(g.sprite, f);
     const checkpoint = await driver.checkpoint(g.sprite, `${guide.title} after ${g.jobs + 1} job(s)`);
-    guides[guideId] = { ...g, url, checkpoint, jobs: g.jobs + 1, item: guide.item, title: guide.title, mode: guide.mode, folder };
+    writeJson(at(`library/${guideId}.json`), guide); // A copy here, so the library page doesn't have to wake the expert.
+    for (const p of photos) fs.writeFileSync(at(`library/${p.file}.jpg`), p.data, { mode: 0o600 });
+    guides[guideId] = { ...g, url, checkpoint, jobs: g.jobs + 1, item: guide.item, title: guide.title, mode: guide.mode, folder, at: new Date().toISOString() };
     save();
     await library.index(guideId, guide, g.jobs + 1);
     return { guideId, url, folder: `https://app.box.com/folder/${folder}` };
   }
 
+  async function guideOf(guideId) {
+    const g = guides[guideId], file = at(`library/${guideId}.json`);
+    if (!g) throw new HttpError(404, "That guide isn't here any more.");
+    if (!fs.existsSync(file)) { // Shared before the library page existed, so it is only on its own Sprite.
+      const r = await fetch(`${driver.kind === 'local' ? `http://127.0.0.1:${PORT}` : ''}${g.url}/api/state`, { signal: AbortSignal.timeout(20_000) });
+      if (!r.ok) throw new HttpError(502, "That expert isn't answering.");
+      writeJson(file, (await r.json()).guide);
+    }
+    return readJson(file);
+  }
+  const card = async ([guideId, g]) => {
+    const steps = (await guideOf(guideId).catch((e) => { console.error(e); return null; }))?.steps ?? [];
+    return { guideId, item: g.item, title: g.title, mode: g.mode, jobs: g.jobs, steps: steps.length,
+      lessons: steps.reduce((n, x) => n + (x.lessons?.length ?? 0), 0), cover: steps.flatMap((x) => x.photos ?? []).at(-1)?.file ?? null };
+  };
+
   return {
     driver,
     routes: {
       ...common,
-      'GET /api/state': async () => ({ role: 'main', driver: driver.kind, guides: Object.entries(guides).map(([guideId, g]) => ({ guideId, item: g.item, title: g.title, mode: g.mode, jobs: g.jobs })) }),
+      'GET /api/state': async () => ({ role: 'main', driver: driver.kind, guides: Object.keys(guides).length }),
+      'POST /api/ask': async (b) => brain.ask(String(json(b).text ?? '').slice(0, 1000)),
+      'POST /api/library': async (b) => {
+        const q = String(json(b).q ?? '').trim().slice(0, 300), all = Object.entries(guides).sort(([, x], [, y]) => String(y.at ?? '').localeCompare(String(x.at ?? '')));
+        if (!q) return { guides: await Promise.all(all.slice(0, 60).map(card)) };
+        const words = q.toLowerCase().split(/\s+/);
+        const named = all.filter(([, g]) => words.every((w) => `${g.item} ${g.title}`.toLowerCase().includes(w))).map(([k]) => k);
+        // Pinecone also finds guides that mean the same in other words.
+        let meant = [], searchError;
+        try { meant = (await library.find(q, null, 20)).map((h) => h.guide_id).filter((k) => guides[k]); } catch (e) { console.error(e); searchError = e.message; }
+        return { guides: await Promise.all([...new Set([...named, ...meant])].map((k) => card([k, guides[k]]))), searchError };
+      },
+      'GET /api/guide': async (_b, req) => { const k = new URL(req.url, 'http://x').searchParams.get('id'); return { guideId: k, jobs: guides[k]?.jobs, guide: await guideOf(k) }; },
+      'GET /api/shared-photo': sharedPhoto('library'),
       'GET /api/check': async () => ({ driver: driver.kind, connectors: Object.keys(await gateway.connectors(true)) }),
       'POST /api/label': async (b) => brain.label(jpeg(json(b).photo)),
       'POST /api/find': async (b) => {
@@ -169,7 +207,7 @@ function machineRoutes() {
   if (job.phase === 'planning') plan();
 
   const view = () => ({
-    role: 'machine', mode: job.mode, item: job.plan?.item ?? job.item, phase: job.phase, error: job.error, step: job.step, fromExpert: Boolean(job.guideId),
+    role: 'machine', home: /^http:/.test(config.main) ? '/' : config.main, mode: job.mode, item: job.plan?.item ?? job.item, phase: job.phase, error: job.error, step: job.step, fromExpert: Boolean(job.guideId),
     plan: job.plan && { title: job.plan.title, basis: job.plan.basis, sources: job.plan.sources, steps: job.plan.steps.map(({ title, say, check, hazard, lessons, photos }) => ({ title, say, check, hazard, lessons, photos })) },
     photos: job.photos, hasManual: fs.existsSync(at('manual.pdf')), shared: job.shared,
   });
@@ -178,10 +216,20 @@ function machineRoutes() {
     if (say) try { audio = (await gateway.speak(say)).toString('base64'); } catch (e) { console.error(e); voiceError = e.message; }
     return { ...extra, say, audio, voiceError, state: view() };
   };
-  const turn = (text, extra) => oneAtATime(async () => {
+  /** Looks at a photo for the part this is about, and remembers what it found. */
+  const look = async (photo, lookFor) => {
+    const image = jpeg(fs.readFileSync(at(`photos/${photo.id}.jpg`)).toString('base64'));
+    const r = await brain.photo(job, image, lookFor);
+    Object.assign(photo, { box: r.box, label: r.label, step: job.step });
+    return { say: flow.seen(job, r, Boolean(lookFor)), extra: { photoId: photo.id, box: r.box, label: r.label } };
+  };
+  const turn = (text, extra = {}) => oneAtATime(async () => {
     const r = await flow.hear(job, text, async (t) => brain.turn(job, t, await library.related(t, job.guideId).catch((e) => { console.error(e); return []; })));
+    let { say } = r;
+    if (r.lookFor) { const seen = await look(job.photos.at(-1), r.lookFor); say = seen.say; Object.assign(extra, seen.extra); }
+    if (r.goal) { say = flow.restart(job, r.goal, await brain.plan({ ...job, problem: r.goal }, null, { quick: true })); extra.newGuide = true; }
     save();
-    return voiced(r.say, { ...extra, heard: text, askPhoto: r.askPhoto });
+    return voiced(say, { ...extra, heard: text, askPhoto: r.askPhoto, unfinished: r.unfinished });
   });
 
   return {
@@ -189,7 +237,7 @@ function machineRoutes() {
       ...common,
       'GET /api/state': async () => view(),
       'POST /api/retry': async () => { if (job.phase === 'planning') plan(); return view(); },
-      'POST /api/hello': async () => voiced(job.phase === 'guiding' ? `${job.guideId ? "Hi. Someone has done this before, so I'll share what they learned." : "Hi. I'm listening, so just talk to me."} ${flow.stepSpeech(job)}` : null),
+      'POST /api/hello': async () => voiced(job.phase === 'guiding' ? `${job.guideId ? "Hi. Someone has done this before, so I'll share what they learned." : `Hi. Let’s do it: ${job.plan.title}.`} ${flow.stepSpeech(job)}` : null),
       'POST /api/turn': async (b, req) => {
         if (/json/.test(req.headers['content-type'] ?? '')) return turn(String(json(b).text ?? '').slice(0, 1000));
         const h = await clip(b, req.headers['content-type']);
@@ -201,13 +249,13 @@ function machineRoutes() {
         const image = jpeg(json(b).photo);
         return oneAtATime(async () => {
           if (!['guiding', 'confirm'].includes(job.phase)) throw new HttpError(409, "I can't look at a photo right now.");
-          const r = await brain.photo(job, image);
-          const say = flow.seen(job, r), pid = id(10);
+          const photo = { id: id(10) };
           fs.mkdirSync(at('photos'), { recursive: true });
-          fs.writeFileSync(at(`photos/${pid}.jpg`), image.data, { mode: 0o600 });
-          job.photos.push({ id: pid, step: job.step, box: r.box, label: r.label });
+          fs.writeFileSync(at(`photos/${photo.id}.jpg`), image.data, { mode: 0o600 });
+          const { say, extra } = await look(photo);
+          job.photos.push(photo);
           save();
-          return voiced(say, { box: r.box, label: r.label, width: image.width, height: image.height });
+          return voiced(say, extra);
         });
       },
       'GET /api/photo': async (_b, req) => {
@@ -215,12 +263,7 @@ function machineRoutes() {
         if (!p) throw new HttpError(404, 'No such photo.');
         return { photo: fs.readFileSync(at(`photos/${p.id}.jpg`)).toString('base64') };
       },
-      // A marked photo that came with the expert this copy was forked from.
-      'GET /api/shared-photo': async (_b, req) => {
-        const f = new URL(req.url, 'http://x').searchParams.get('id');
-        if (!PHOTO_ID.test(f) || !fs.existsSync(at(`shared/${f}.jpg`))) throw new HttpError(404, 'No such photo.');
-        return { photo: fs.readFileSync(at(`shared/${f}.jpg`)).toString('base64') };
-      },
+      'GET /api/shared-photo': sharedPhoto('shared'), // It came with the expert this copy was forked from.
       'GET /api/preview': async () => { if (job.phase !== 'done') throw new HttpError(409, 'Finish the job first.'); return { markdown: asMarkdown(flow.shareable(job)) }; },
       'POST /api/share': async (b) => oneAtATime(async () => {
         if (job.phase !== 'done') throw new HttpError(409, 'Finish the job first.');
@@ -248,7 +291,7 @@ function machineRoutes() {
 
 // ---------- expert ----------
 const expertRoutes = () => {
-  return { routes: {}, open: { 'GET /api/state': async () => ({ role: 'expert', guide: readJson(at('guide.json')) }) } };
+  return { routes: {}, open: { 'GET /api/state': async () => ({ role: 'expert', guide: readJson(at('guide.json')) }), 'GET /api/shared-photo': sharedPhoto('shared') } };
 };
 
 const app = { main: mainRoutes, machine: machineRoutes, expert: expertRoutes }[config.role]();

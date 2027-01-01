@@ -1,7 +1,7 @@
 // Every outside service is called through Fly.io's connector gateway, so no provider key is on the Sprite.
 import Anthropic from '@anthropic-ai/sdk';
 import { GATEWAY_LISTS, VOICE } from './config.mjs';
-import { HttpError } from './util.mjs';
+import { HttpError, sleep } from './util.mjs';
 
 const ALIASES = { claude: ['anthropic', 'claude'], deepgram: ['deepgram'], box: ['box'], pinecone: ['pinecone'] };
 
@@ -34,13 +34,15 @@ export class Gateway {
     return url;
   }
 
-  async request(kind, method, path, { body, headers = {}, ok = [], timeout = 60_000 } = {}) {
+  async request(kind, method, path, { body, headers = {}, ok = [], timeout = 60_000, tries = kind === 'box' ? 1 : 3 } = {}) {
     const isJson = body && !(body instanceof Uint8Array) && !(body instanceof FormData) && typeof body !== 'string';
     const r = await fetch((await this.base(kind)) + path, {
       method, body: isJson ? JSON.stringify(body) : body,
       headers: { ...(isJson ? { 'content-type': 'application/json' } : {}), ...headers },
       signal: AbortSignal.timeout(timeout),
     });
+    // The gateway sometimes can't reach a service for a moment. Box is left out, because an upload could happen twice.
+    if (tries > 1 && [502, 503, 504].includes(r.status)) { await sleep(600); return this.request(kind, method, path, { body, headers, ok, timeout, tries: tries - 1 }); }
     if (!r.ok && !ok.includes(r.status)) throw new HttpError(502, `${kind} answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
     return r;
   }

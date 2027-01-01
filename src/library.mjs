@@ -34,9 +34,9 @@ export class Library {
       .filter((h) => h._score >= MIN_SCORE).map((h) => ({ score: h._score, ...h.fields }));
   }
 
-  /** Experts that may fit what the person described. */
-  find(text, mode) {
-    return this.#search(text, { kind: { $eq: 'guide' }, mode: { $eq: mode } }, 3, ['guide_id', 'item', 'title', 'lessons', 'jobs']);
+  /** Experts that may fit what the person described, in one mode or in both. */
+  find(text, mode, top = 3) {
+    return this.#search(text, { kind: { $eq: 'guide' }, ...(mode ? { mode: { $eq: mode } } : {}) }, top, ['guide_id', 'item', 'title', 'lessons', 'jobs']);
   }
   /** Steps and lessons from any guide on the same item that fit what was just said. */
   async related(text, guideId) {

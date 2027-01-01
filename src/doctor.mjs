@@ -18,7 +18,7 @@ export async function doctor() {
   await check('Deepgram speaks', async () => { voice = await gw.speak('The garden hose is connected.'); return `${voice.length} bytes of audio`; });
   await check('Deepgram listens', async () => { const r = await gw.listen(voice, 'audio/mpeg'); if (!/garden hose/i.test(r.text)) throw new Error(`heard "${r.text}"`); return `heard "${r.text}"`; });
   const step = { title: 'Connect the hose', say: 'Screw the garden hose onto the inlet.', check: 'Is it tight?', part: 'inlet', hazard: 'none', lessons: [{ kind: 'tip', text: 'Hand-tight is enough.' }] };
-  const guide = { mode: 'setup', item: 'connector check, not a real item', title: 'Connector check', powered: false, basis: 'general', sources: [], steps: [step] };
+  const guide = { mode: 'setup', item: 'connector check, not a real item', title: 'Connector check', unplug_first: false, basis: 'general', sources: [], steps: [step] };
   await check('Claude answers', async () => { const r = await new Brain(gw).turn({ mode: 'setup', plan: guide, step: 0, log: [] }, 'where does the hose go?'); if (!r.say) throw new Error('empty answer'); return `"${r.say}"`; });
   await check('Box stores', async () => `folder ${await lib.store('connector-check', guide)}`);
   await check('Pinecone finds', async () => {

@@ -15,11 +15,11 @@ export function newJob({ mode, item, problem = '', guideId = null, plan = null }
   return job;
 }
 
-const POWER = { title: 'Make it safe', say: "First, make sure it is switched off and disconnected from power. We'll connect power later, only when a step needs it.", check: 'Is it switched off and disconnected from power?', part: 'power switch and plug', hazard: 'electric', gate: true };
+const POWER = { title: 'Make it safe', say: "First, make sure it is switched off and disconnected from power. We'll connect power later, only when a step needs it.", check: 'Is it switched off and disconnected from power?', part: 'power switch and plug', hazard: 'electric', must_confirm: true, gate: true };
 
 export function begin(job, plan) {
   const steps = plan.steps.map((s) => ({ lessons: [], ...s }));
-  if (plan.powered && !steps[0]?.gate) steps.unshift({ ...POWER, lessons: [] });
+  if ((plan.unplug_first ?? plan.powered) && !steps[0]?.gate) steps.unshift({ ...POWER, lessons: [] });
   job.plan = { ...plan, steps };
   job.phase = 'guiding'; job.step = 0;
 }
@@ -30,15 +30,35 @@ export function stepSpeech(job, { again = false } = {}) {
   return [`Step ${job.step + 1} of ${job.plan.steps.length}. ${s.say}`, ...warn].join(' ');
 }
 
+// Guides shared before must_confirm existed only say which steps have a hazard.
+const mustConfirm = (s) => s.must_confirm ?? s.hazard !== 'none';
+
 function advance(job, confirmed) {
   const s = job.plan.steps[job.step];
-  if (s.hazard !== 'none' && !confirmed) { job.phase = 'confirm'; return `Quick safety check. ${s.check} Say yes or no.`; }
+  if (mustConfirm(s) && !confirmed) { job.phase = 'confirm'; return `Quick safety check. ${s.check} Say yes or no.`; }
   if (job.step + 1 >= job.plan.steps.length) {
     job.phase = 'done';
     return `That was the last step. Your ${job.mode === 'repair' ? 'repair' : 'setup'} is finished. On the screen, you can choose whether to share what we learned with the next person.`;
   }
   job.step++; job.phase = 'guiding';
   return `Good. ${stepSpeech(job)}`;
+}
+
+/** Goes where the person wants, but never skips a step that needs a clear yes. */
+function jump(job, to) {
+  const target = Math.max(0, Math.min(job.plan.steps.length - 1, to)), here = job.step;
+  const gate = job.plan.steps.findIndex((s, i) => i >= here && i < target && mustConfirm(s));
+  job.phase = 'guiding'; job.step = gate < 0 ? target : gate;
+  return `${gate < 0 ? 'Sure.' : 'Sure, but this comes first, to keep you safe.'} ${stepSpeech(job)}`;
+}
+
+/** The person changed their mind, so the job continues with new steps. */
+export function restart(job, goal, plan) {
+  Object.assign(job, { problem: goal, guideId: null, lessons: [], photos: job.photos.slice(-1).map((p) => ({ ...p, step: 0 })) });
+  begin(job, plan);
+  const say = `Okay, let's do that. ${stepSpeech(job)}`;
+  job.log.push({ who: 'easyfix', text: say });
+  return say;
 }
 
 function halt(job) {
@@ -52,7 +72,8 @@ function learn(job, lesson) {
 
 /** One spoken turn. `think` asks the model and is only called when plain code can't settle it. Returns what to say, or null for silence. */
 export async function hear(job, text, think) {
-  text = text.trim();
+  text = [job.partial, text.trim()].filter(Boolean).join(' ');
+  job.partial = '';
   if (!text) return { say: null };
   if (job.phase === 'planning') return { say: "I'm still reading up on it. One moment." };
   const reply = (say, extra = {}) => { job.log.push({ who: 'person', text }); if (say) job.log.push({ who: 'easyfix', text: say }); job.log = job.log.slice(-60); return { say, ...extra }; };
@@ -70,25 +91,31 @@ export async function hear(job, text, think) {
   } else if (DONE.test(text)) return reply(advance(job, false));
   if (REPEAT.test(text)) return reply(job.phase === 'confirm' ? job.plan.steps[job.step].check : stepSpeech(job));
 
+  const to = /^\W*(go|skip|jump) to step (\d+)\W*$/i.exec(text);
+  if (to) return reply(jump(job, to[2] - 1));
+
   const t = await think(text);
   switch (t.intent) {
     case 'not_for_me': return { say: null };
+    case 'unfinished': job.partial = text.slice(-400); return { say: null, unfinished: true };
     case 'danger': return reply(halt(job));
     case 'done': learn(job, t.lesson); return reply(advance(job, false));
     case 'repeat': return reply(stepSpeech(job));
+    case 'jump': if (t.jump_to) return reply(jump(job, t.jump_to - 1)); break;
+    case 'new_goal': if (t.goal) { reply(null); return { say: null, goal: t.goal }; } break;
+    case 'look': if (t.look_for && job.photos.length) { reply(null); return { say: null, lookFor: t.look_for }; } break;
     case 'back': job.phase = 'guiding'; job.step = Math.max(0, job.step - 1); return reply(`Going back. ${stepSpeech(job, { again: true })}`);
-    default:
-      learn(job, t.lesson);
-      return reply([t.say, t.ask_photo ? 'Tap the camera button and show me.' : ''].filter(Boolean).join(' ') || stepSpeech(job, { again: true }), { askPhoto: t.ask_photo });
   }
+  learn(job, t.lesson);
+  return reply(t.say || stepSpeech(job, { again: true }), { askPhoto: t.ask_photo });
 }
 
-export function seen(job, r) {
+export function seen(job, r, again = false) {
   learn(job, r.lesson);
   let say = r.say;
-  if (r.part_visible && !r.box) say += " I couldn't mark it exactly, so go by my description.";
-  if (r.step_status === 'looks_done') say += " When you're happy with it, say done.";
-  job.log.push({ who: 'person', text: '[sent a photo]' }, { who: 'easyfix', text: say });
+  if (r.step_done) say += " When you're happy with it, say done.";
+  if (!again) job.log.push({ who: 'person', text: '[sent a photo]' });
+  job.log.push({ who: 'easyfix', text: say });
   return say;
 }
 
@@ -99,6 +126,6 @@ export function shareable(job, photos = []) {
       .slice(-6),
     photos: [...(s.photos ?? []), ...photos.filter((p) => p.step === i).map(({ file, label }) => ({ file, label }))].slice(-3),
   }));
-  const { item, title, powered, basis, sources } = job.plan;
-  return { mode: job.mode, item, title, powered, basis, sources, steps };
+  const { item, title, unplug_first, basis, sources } = job.plan;
+  return { mode: job.mode, item, title, unplug_first, basis, sources, steps };
 }
