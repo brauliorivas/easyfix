@@ -111,7 +111,7 @@ Note the steps in order, the names of the parts, every safety warning that matte
     return this.#json('ask', ASK, `${before ? `So far you understood: ${JSON.stringify(before)}. Keep what still holds and change what they correct or add.\n` : ''}The person said: ${JSON.stringify(text)}
 mode: setup for installing, assembling, connecting or learning to use something. repair for fixing, replacing a part, changing batteries or cleaning a fault.
 item: the thing itself, with brand and model if they said it. goal: what they want to do, as a short phrase. Keep their words and don't add facts. Use an empty string for what they haven't said.
-It came from speech recognition, so if a brand or product name looks misheard and you recognize the real one, write the real one.
+It came from speech recognition, so if a brand or product name looks misheard and you recognize the real one, write the real one. Write model numbers as a label would, such as 2000M, not 2,000 m.
 known: model if the brand and the model or product name are known, brand if only the brand is, kind if only the kind of thing is, nothing if not even that.
 If they don't name the thing but what they want makes it clear, use the kind, such as robot vacuum with mop.
 say: one short spoken sentence. If you know the item, only say back the goal and the item, and ask if that's right, such as "So we fill the water tank of your TCL robot vacuum, right?" No instructions and no other question. If you don't know it, ask what it is.`);
