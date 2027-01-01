@@ -37,13 +37,13 @@ flowchart TB
   main -->|"5. build"| expert
   sprites --> connectors
 
-  click main href "https://github.com/brauliorivas/fixit/blob/main/src/server.mjs" "Open server.mjs" _blank
-  click machine href "https://github.com/brauliorivas/fixit/blob/main/src/flow.mjs" "Open flow.mjs" _blank
-  click expert href "https://github.com/brauliorivas/fixit/blob/main/src/sprites.mjs" "Open sprites.mjs" _blank
-  click claude href "https://github.com/brauliorivas/fixit/blob/main/src/brain.mjs" "Open brain.mjs" _blank
-  click deepgram href "https://github.com/brauliorivas/fixit/blob/main/src/gateway.mjs" "Open gateway.mjs" _blank
-  click pinecone href "https://github.com/brauliorivas/fixit/blob/main/src/library.mjs" "Open library.mjs" _blank
-  click box href "https://github.com/brauliorivas/fixit/blob/main/src/library.mjs" "Open library.mjs" _blank
+  click main href "https://github.com/brauliorivas/easyfix/blob/main/src/server.mjs" "Open server.mjs" _blank
+  click machine href "https://github.com/brauliorivas/easyfix/blob/main/src/flow.mjs" "Open flow.mjs" _blank
+  click expert href "https://github.com/brauliorivas/easyfix/blob/main/src/sprites.mjs" "Open sprites.mjs" _blank
+  click claude href "https://github.com/brauliorivas/easyfix/blob/main/src/brain.mjs" "Open brain.mjs" _blank
+  click deepgram href "https://github.com/brauliorivas/easyfix/blob/main/src/gateway.mjs" "Open gateway.mjs" _blank
+  click pinecone href "https://github.com/brauliorivas/easyfix/blob/main/src/library.mjs" "Open library.mjs" _blank
+  click box href "https://github.com/brauliorivas/easyfix/blob/main/src/library.mjs" "Open library.mjs" _blank
 ```
 
 | Tool | What it does here | Code |
@@ -83,7 +83,7 @@ The page listens all the time and sends one short clip at each pause, because th
 You need connectors for Claude, Deepgram, Box and Pinecone that allow Sprites whose names start with `easyfix`. Inside such a Sprite:
 
 ```bash
-git clone https://github.com/brauliorivas/fixit easyfix-src && easyfix-src/scripts/install.sh
+git clone https://github.com/brauliorivas/easyfix easyfix-src && easyfix-src/scripts/install.sh
 ```
 
 This tests every connector and starts the app. Until you go live, only people signed in to your Fly.io organization can open it. The access code protects your credit.
