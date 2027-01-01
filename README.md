@@ -2,7 +2,7 @@
 
 **A voice companion that helps you set up or repair things, and learns from everyone who did it before you.**
 
-Say what you have. Easyfix talks you through it, hands-free. When you're stuck, show it a photo and it circles the part. When you finish, you can share what you learned, and the next person starts from there.
+Say what you have. Easyfix talks you through it, hands-free. It asks to see each finished step, and when you're stuck, it circles the part in your photo. When you finish, you can share what you learned, and the next person starts from there.
 
 | Say it | Follow along | Show it | Reuse it |
 |:---:|:---:|:---:|:---:|

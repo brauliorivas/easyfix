@@ -267,6 +267,14 @@ function machineRoutes() {
           const photo = { id: id(10) };
           fs.mkdirSync(at('photos'), { recursive: true });
           fs.writeFileSync(at(`photos/${photo.id}.jpg`), image.data, { mode: 0o600 });
+          if (job.awaiting && job.phase === 'guiding') {
+            // A check that fails to run never holds anyone up.
+            const r = await brain.check(job, image).catch((e) => { console.error(e); return { result: 'unclear' }; });
+            job.photos.push(Object.assign(photo, { box: r.box ?? null, label: r.box ? r.label : '', step: job.step }));
+            const say = flow.checked(job, r);
+            save();
+            return voiced(say, r.result === 'fix' ? { photoId: photo.id, box: r.box, label: r.label } : {});
+          }
           const { say, extra } = await look(photo);
           job.photos.push(photo);
           save();

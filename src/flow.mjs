@@ -7,6 +7,9 @@ const DONE = /^\W*(okay|ok|alright)?\W*(i'?m |it'?s |that'?s |all )?(done|next( 
 const REPEAT = /^\W*(please )?(repeat( that)?|say (that|it) again|again|what\??|pardon|sorry\?)\W*$/i;
 const SAFE = /\b((it'?s|it is|i'?m|i am|we'?re|everything'?s|everything is|all) (now )?safe|safe now)\b/i;
 const STUCK = /\b(where (is|are|do|does|did|to|it|its|the|exactly|should|can i (find|put|fill|pour|plug))|(can'?t|cannot|can not|couldn'?t) (find|see|locate)|(not sure|don'?t know|no idea) (where|which|what it looks)|point (me|it|that|them|to)\b|help me( out| find| here| with (this|that|it))?( please)?\W*$|help me (out|find)|i'?m (stuck|lost))/i;
+const CANT = /\b(can['’]?t|cannot|can not|couldn['’]?t|unable|no (photo|picture|camera)|skip|rather not|don['’]?t (want|have)|without|not now|sorry|continue|go on|move on)\b/i;
+const CHECK = ['Nice. Show me how it looks.', 'Great. Let me see it.', "Good. Show me, and I'll check it."];
+const TRUST = "I can't tell from this photo, so I'll trust you.";
 const SHOW_ME = "Show me, and I'll point it out.";
 
 export const isDanger = (t) => { const m = DANGER.exec(t); return Boolean(m) && !DENIED.test(t.slice(0, m.index)); };
@@ -23,7 +26,7 @@ export function begin(job, plan) {
   const steps = plan.steps.map((s) => ({ lessons: [], ...s }));
   if ((plan.unplug_first ?? plan.powered) && !steps[0]?.gate) steps.unshift({ ...POWER, lessons: [] });
   job.plan = { ...plan, steps };
-  job.phase = 'guiding'; job.step = 0;
+  job.phase = 'guiding'; job.step = 0; job.checked = null; job.awaiting = false;
 }
 
 export function stepSpeech(job, { again = false } = {}) {
@@ -35,22 +38,29 @@ export function stepSpeech(job, { again = false } = {}) {
 // Guides shared before must_confirm existed only say which steps have a hazard.
 const mustConfirm = (s) => s.must_confirm ?? s.hazard !== 'none';
 
-function advance(job, confirmed) {
+/** They say the step is done. The first time, it asks to see it. `checked` is the step it has already asked about. */
+function finish(job) {
+  if (job.checked === job.step) return { say: advance(job, false) };
+  job.checked = job.step; job.awaiting = true;
+  return { say: CHECK[job.step % CHECK.length], askPhoto: 'check' };
+}
+
+function advance(job, confirmed, praise = 'Good.') {
   const s = job.plan.steps[job.step];
-  if (mustConfirm(s) && !confirmed) { job.phase = 'confirm'; return `Quick safety check. ${s.check} Say yes or no.`; }
+  if (mustConfirm(s) && !confirmed) { job.phase = 'confirm'; return `${praise === 'Good.' ? '' : `${praise} `}Quick safety check. ${s.check} Say yes or no.`; }
   if (job.step + 1 >= job.plan.steps.length) {
     job.phase = 'done';
-    return `That was the last step. Your ${job.mode === 'repair' ? 'repair' : 'setup'} is finished. On the screen, you can choose whether to share what we learned with the next person.`;
+    return `${praise === 'Good.' ? '' : `${praise} `}That was the last step. Your ${job.mode === 'repair' ? 'repair' : 'setup'} is finished. On the screen, you can choose whether to share what we learned with the next person.`;
   }
-  job.step++; job.phase = 'guiding';
-  return `Good. ${stepSpeech(job)}`;
+  job.step++; job.phase = 'guiding'; job.checked = null;
+  return `${praise} ${stepSpeech(job)}`;
 }
 
 /** Goes where the person wants, but never skips a step that needs a clear yes. */
 function jump(job, to) {
   const target = Math.max(0, Math.min(job.plan.steps.length - 1, to)), here = job.step;
   const gate = job.plan.steps.findIndex((s, i) => i >= here && i < target && mustConfirm(s));
-  job.phase = 'guiding'; job.step = gate < 0 ? target : gate;
+  job.phase = 'guiding'; job.step = gate < 0 ? target : gate; job.checked = null;
   return `${gate < 0 ? 'Sure.' : 'Sure, but this comes first, to keep you safe.'} ${stepSpeech(job)}`;
 }
 
@@ -80,6 +90,9 @@ export async function hear(job, text, think) {
   if (job.phase === 'planning') return { say: "I'm still reading up on it. One moment." };
   const reply = (say, extra = {}) => { job.log.push({ who: 'person', text }); if (say) job.log.push({ who: 'easyfix', text: say }); job.log = job.log.slice(-60); return { say, ...extra }; };
 
+  const awaiting = job.awaiting; job.awaiting = false;
+  const done = () => { const { say, ...extra } = finish(job); return reply(say, extra); };
+
   if (isDanger(text)) return reply(halt(job));
   if (job.phase === 'halted') {
     if (!SAFE.test(text)) return reply("We're stopped. Tell me it is safe when you want to go on.");
@@ -87,10 +100,12 @@ export async function hear(job, text, think) {
     return reply(`Okay. Only go on if the cause is fixed. If you aren't sure, stop here and contact the maker. ${stepSpeech(job, { again: true })}`);
   }
   if (job.phase === 'done') return reply(null);
+  // No photo is fine: go on with what is known, and don't ask again for this step.
+  if (awaiting && job.phase === 'guiding' && CANT.test(text) && !STUCK.test(text)) return reply(advance(job, false, 'No problem.'));
   if (job.phase === 'confirm') {
     if (NO.test(text)) { job.phase = 'guiding'; return reply(`No problem, take your time. ${stepSpeech(job, { again: true })}`); }
     if (YES.test(text)) return reply(advance(job, true));
-  } else if (DONE.test(text)) return reply(advance(job, false));
+  } else if (DONE.test(text)) return done();
   if (REPEAT.test(text)) return reply(job.phase === 'confirm' ? job.plan.steps[job.step].check : stepSpeech(job));
 
   const to = /^\W*(go|skip|jump) to step (\d+)\W*$/i.exec(text);
@@ -103,20 +118,29 @@ export async function hear(job, text, think) {
 
   const t = await think(text);
   switch (t.intent) {
-    case 'not_for_me': return { say: null };
-    case 'unfinished': job.partial = text.slice(-400); return { say: null, unfinished: true };
+    case 'not_for_me': job.awaiting = awaiting; return { say: null };
+    case 'unfinished': job.awaiting = awaiting; job.partial = text.slice(-400); return { say: null, unfinished: true };
     case 'danger': return reply(halt(job));
-    case 'done': learn(job, t.lesson); return reply(advance(job, false));
+    case 'done': learn(job, t.lesson); return job.phase === 'confirm' ? reply(advance(job, false)) : done();
     case 'repeat': return reply(stepSpeech(job));
     case 'jump': if (t.jump_to) return reply(jump(job, t.jump_to - 1)); break;
     case 'new_goal': if (t.goal) { reply(null); return { say: null, goal: t.goal }; } break;
     case 'look': if (t.look_for && job.photos.length) { reply(null); return { say: null, lookFor: t.look_for }; } break;
-    case 'back': job.phase = 'guiding'; job.step = Math.max(0, job.step - 1); return reply(`Going back. ${stepSpeech(job, { again: true })}`);
+    case 'back': job.phase = 'guiding'; job.step = Math.max(0, job.step - 1); job.checked = null; return reply(`Going back. ${stepSpeech(job, { again: true })}`);
   }
   learn(job, t.lesson);
   const empty = !t.say || t.say.includes(job.plan.steps[job.step].say);
   if (empty && !asked) return showMe();
   return reply(empty ? stepSpeech(job, { again: true }) : t.say, { askPhoto: t.ask_photo });
+}
+
+/** What the photo of a finished step showed. Only a clear mistake keeps them on the step, and only once. */
+export function checked(job, r) {
+  job.awaiting = false;
+  learn(job, r.lesson);
+  const say = r.result === 'fix' ? `${r.say} Say done when it's fixed.` : advance(job, false, r.result === 'ok' && r.say ? r.say : TRUST);
+  job.log.push({ who: 'person', text: '[sent a photo of the finished step]' }, { who: 'easyfix', text: say });
+  return say;
 }
 
 /** The first words when somebody opens the job, or comes back to it. */
@@ -131,6 +155,7 @@ export function greeting(job) {
 export function seen(job, r, again = false) {
   learn(job, r.lesson);
   let say = r.say;
+  if (r.step_done && !again) job.checked = job.step; // Already seen finished, so it won't ask for another photo.
   if (r.step_done && !again) say += " When you're happy with it, say done.";
   if (!again) job.log.push({ who: 'person', text: '[sent a photo]' });
   job.log.push({ who: 'easyfix', text: say });

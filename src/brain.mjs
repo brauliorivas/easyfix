@@ -29,6 +29,11 @@ const PHOTO = obj({
   box: orNull(obj({ x1: { type: 'number' }, y1: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' } })),
   step_done: bool, say: str, lesson: LESSON,
 });
+const CHECK = obj({
+  result: { type: 'string', enum: ['ok', 'fix', 'unclear'] }, say: str, label: str,
+  box: orNull(obj({ x1: { type: 'number' }, y1: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' } })),
+  lesson: LESSON,
+});
 const TRIAGE = obj({ simple: bool });
 const ASK = obj({ mode: { type: 'string', enum: ['setup', 'repair'] }, item: str, goal: str, say: str });
 const LABEL = obj({ readable: bool, item: str, model: str });
@@ -186,6 +191,22 @@ say: what you see and what to do with the circled part, by describing where it i
 lesson: only if the photo shows a mistake that others could make. Otherwise null.` },
     ], { model: VISION_MODEL, effort: 'medium', max: 6000 });
     return { ...r, box: r.found ? cleanBox(r.box, image) : null };
+  }
+
+  /** Looks at a step the person says is done. */
+  async check(job, image) {
+    const step = job.plan.steps[job.step];
+    const r = await this.#json('check', CHECK, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.data.toString('base64') } },
+      { type: 'text', text: `Item: ${job.plan.item}. They say this step is done: "${step.title}": ${step.say}
+It is finished when: ${step.check}
+The image is ${image.width} by ${image.height} pixels.
+result: ok if nothing looks wrong and the photo fits the step. fix only if you clearly see a mistake. unclear if the photo doesn't show enough to tell.
+say: for ok, one short, warm sentence about what you really see, at most twelve words. For fix, what is wrong and how to correct it, in one or two short sentences. Empty for unclear. Don't mention the next step, circles or photos.
+box: for fix, the part to correct, in absolute pixel coordinates of this image, with its name of two to four words in label. Otherwise null and an empty label.
+lesson: only for a mistake that others could make too, in one sentence. Otherwise null.` },
+    ], { model: VISION_MODEL, max: 3000 });
+    return { ...r, box: r.result === 'fix' ? cleanBox(r.box, image) : null };
   }
 
   async label(image) {

@@ -210,9 +210,9 @@ function pickFile() {
 }
 /** A camera inside the page, because phones don't let a page open the camera app by itself. Resolves to a photo, or null. */
 let shutter = null;
-async function takePhoto(hint = '') {
+async function takePhoto(hint = '', byItself = false) {
   let stream;
-  try { stream = await open('camera', { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } }); } catch { return pickFile(); }
+  try { stream = await open('camera', { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } }); } catch { return byItself ? null : pickFile(); } // The phone's own camera only opens after a tap.
   const video = h('video', { muted: true, autoplay: true, playsInline: true });
   video.srcObject = stream;
   const box = h('dialog', { className: 'camera', 'aria-label': 'Camera' });
@@ -652,7 +652,7 @@ async function exchange(kind, fn) {
     if (r.say) last = { heard: r.heard, say: r.say, error: r.voiceError && `I can’t speak right now. ${r.voiceError}` };
     still(at); jobView(); if (r.photoId) main.querySelector('figure')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     $('#live').textContent = r.audio ? '' : r.say ?? '';
-    if (r.askPhoto && mood !== 'paused' && turn === turns) return photo(play(r.audio)); // The camera opens while it is still talking.
+    if (r.askPhoto && mood !== 'paused' && turn === turns) return photo(play(r.audio), r.askPhoto); // The camera opens while it is still talking.
     await play(r.audio);
   } catch (e) {
     if (at !== visit) return;
@@ -666,7 +666,10 @@ const say = (text) => exchange('thinking', () => api('turn', { text }));
 async function clip(c) {
   if (mood === 'camera') { // Hands-free shutter. These words are only for the camera, so they don't go to the guide.
     const { text } = await api('listen', c, 'audio/wav').catch(() => ({}));
-    if (/\b(take|now|photo|picture|ready|shoot|go|okay|ok)\b/i.test(text ?? '')) shutter?.shoot(); else if (/\b(close|cancel|stop|never mind)\b/i.test(text ?? '')) shutter?.close();
+    const heard = (text ?? '').replaceAll('’', "'");
+    if (/\b(wait|not yet|hold on|one (second|moment|minute))\b/i.test(heard)) return;
+    if (/\b(can't|cannot|can not|sorry|no|skip|don't|without|close|cancel|stop|never ?mind|continue|move on)\b/i.test(heard)) shutter?.close();
+    else if (/\b(take|now|photo|picture|ready|shoot|go|okay|ok|this|here|look|see|check|done|yes)\b/i.test(heard)) shutter?.shoot();
     return;
   }
   setMood('listening'); exchange('thinking', () => api('turn', c, 'audio/wav'));
@@ -684,20 +687,20 @@ function startTalking() {
   exchange('thinking', () => api('hello', {}));
 }
 /** Opens the camera. `talking` is what Easyfix is still saying, and it only listens for “take it” after that. */
-async function photo(talking) {
+async function photo(talking, asked) {
   if (shutter || ['thinking', 'looking'].includes(mood)) return;
   if (mood === 'speaking' && !talking) { hush(); await new Promise((r) => setTimeout(r, 400)); }
   const at = visit, hears = Boolean(ears?.node); let open = true;
   Promise.resolve(talking).catch(() => {}).then(() => { if (open && at === visit) setMood('camera'); });
-  const file = await takePhoto(hears ? 'Tap the button, or say “take it”' : '');
+  const file = await takePhoto(hears ? `Say “take it”${asked ? ', or “I can’t”' : ' or tap the button'}` : '', Boolean(asked));
   open = false;
   if (at !== visit) return;
   hush(); setMood(hears ? 'listening' : 'off');
-  if (!file) return;
+  if (!file) return asked && say(asked === 'check' ? 'Sorry, I can’t' : 'I can’t send a photo. Tell me in words, without repeating the step.');
   exchange('looking', async () => {
     const { canvas, base64: b } = await shrink(file);
     const r = await api('photo', { photo: b });
-    sent.set(r.photoId, canvas);
+    if (r.photoId) sent.set(r.photoId, canvas);
     return r;
   });
 }
