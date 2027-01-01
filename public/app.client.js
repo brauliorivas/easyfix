@@ -643,7 +643,7 @@ async function exchange(kind, fn) {
   const turn = ++turns;
   if (mood === 'speaking') { hush(); await new Promise((r) => setTimeout(r, 400)); }
   if (['thinking', 'looking', 'speaking'].includes(mood)) return;
-  const at = visit, wasStep = S.step; let wantsPhoto = false;
+  const at = visit, wasStep = S.step;
   setMood(kind);
   try {
     const r = await fn(); still(at);
@@ -652,15 +652,14 @@ async function exchange(kind, fn) {
     if (r.say) last = { heard: r.heard, say: r.say, error: r.voiceError && `I can’t speak right now. ${r.voiceError}` };
     still(at); jobView(); if (r.photoId) main.querySelector('figure')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     $('#live').textContent = r.audio ? '' : r.say ?? '';
+    if (r.askPhoto && mood !== 'paused' && turn === turns) return photo(play(r.audio)); // The camera opens while it is still talking.
     await play(r.audio);
-    wantsPhoto = r.askPhoto;
   } catch (e) {
     if (at !== visit) return;
     last = { error: e.message }; jobView();
     try { setMood('speaking'); await speak(e.message, orb); } catch { return; }
   }
   if (mood !== 'paused') setMood(S.phase === 'done' ? 'paused' : ears?.node ? 'listening' : 'off');
-  if (wantsPhoto && mood !== 'paused' && turn === turns) photo();
 }
 const say = (text) => exchange('thinking', () => api('turn', { text }));
 
@@ -684,14 +683,16 @@ function startTalking() {
   navigator.wakeLock?.request('screen').catch(() => {});
   exchange('thinking', () => api('hello', {}));
 }
-async function photo() {
+/** Opens the camera. `talking` is what Easyfix is still saying, and it only listens for “take it” after that. */
+async function photo(talking) {
   if (shutter || ['thinking', 'looking'].includes(mood)) return;
-  if (mood === 'speaking') { hush(); await new Promise((r) => setTimeout(r, 400)); }
-  const at = visit, hears = Boolean(ears?.node);
-  setMood('camera');
+  if (mood === 'speaking' && !talking) { hush(); await new Promise((r) => setTimeout(r, 400)); }
+  const at = visit, hears = Boolean(ears?.node); let open = true;
+  Promise.resolve(talking).catch(() => {}).then(() => { if (open && at === visit) setMood('camera'); });
   const file = await takePhoto(hears ? 'Tap the button, or say “take it”' : '');
+  open = false;
   if (at !== visit) return;
-  setMood(hears ? 'listening' : 'off');
+  hush(); setMood(hears ? 'listening' : 'off');
   if (!file) return;
   exchange('looking', async () => {
     const { canvas, base64: b } = await shrink(file);

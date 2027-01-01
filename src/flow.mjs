@@ -6,6 +6,8 @@ const NO = /^\W*(no|nope|not yet|wait|hold on|it isn'?t|it doesn'?t|i didn'?t|i 
 const DONE = /^\W*(okay|ok|alright)?\W*(i'?m |it'?s |that'?s |all )?(done|next( step| one)?|finished|ready|got it done)( now)?\W*$/i;
 const REPEAT = /^\W*(please )?(repeat( that)?|say (that|it) again|again|what\??|pardon|sorry\?)\W*$/i;
 const SAFE = /\b((it'?s|it is|i'?m|i am|we'?re|everything'?s|everything is|all) (now )?safe|safe now)\b/i;
+const STUCK = /\b(where (is|are|do|does|did|to|it|its|the|exactly|should|can i (find|put|fill|pour|plug))|(can'?t|cannot|can not|couldn'?t) (find|see|locate)|(not sure|don'?t know|no idea) (where|which|what it looks)|point (me|it|that|them|to)\b|help me( out| find| here| with (this|that|it))?( please)?\W*$|help me (out|find)|i'?m (stuck|lost))/i;
+const SHOW_ME = "Show me, and I'll point it out.";
 
 export const isDanger = (t) => { const m = DANGER.exec(t); return Boolean(m) && !DENIED.test(t.slice(0, m.index)); };
 
@@ -94,6 +96,11 @@ export async function hear(job, text, think) {
   const to = /^\W*(go|skip|jump) to step (\d+)\W*$/i.exec(text);
   if (to) return reply(jump(job, to[2] - 1));
 
+  // They already heard the step, so a photo helps more than hearing it again. This needs no model, so it is instant.
+  const asked = job.log.findLast((l) => l.who === 'easyfix')?.text === SHOW_ME;
+  const showMe = () => reply(SHOW_ME, { askPhoto: true });
+  if (job.phase === 'guiding' && STUCK.test(text) && !asked && job.photos.at(-1)?.step !== job.step) return showMe();
+
   const t = await think(text);
   switch (t.intent) {
     case 'not_for_me': return { say: null };
@@ -107,7 +114,9 @@ export async function hear(job, text, think) {
     case 'back': job.phase = 'guiding'; job.step = Math.max(0, job.step - 1); return reply(`Going back. ${stepSpeech(job, { again: true })}`);
   }
   learn(job, t.lesson);
-  return reply(t.say || stepSpeech(job, { again: true }), { askPhoto: t.ask_photo });
+  const empty = !t.say || t.say.includes(job.plan.steps[job.step].say);
+  if (empty && !asked) return showMe();
+  return reply(empty ? stepSpeech(job, { again: true }) : t.say, { askPhoto: t.ask_photo });
 }
 
 /** The first words when somebody opens the job, or comes back to it. */

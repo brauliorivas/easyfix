@@ -134,9 +134,10 @@ say: what the companion says aloud, naming the part and where it is. check: a ye
 part: the one part to circle in a photo. hazard: the main danger in the step, or none.
 must_confirm: true only where a mistake could injure someone or ruin the item, such as the moment of plugging in something wet. Most guides have none, and never more than three.
 unplug_first: true only if the item has a mains cord and has to be unplugged while the person works on it. Always false for battery items and things with no power.
+If a part may be hard to find or you aren't sure where it is on their model, say where it usually is and that they can show you. Don't send them to the box, the manual or a support page.
 Keep the manual's order. Anything that has to be connected, filled, opened or purged before starting comes before power.
 If a mains item is sold in versions with different voltages, checking that its rating label matches the outlet is its own step, just before plugging in.
-${basis === 'general' ? 'No manual was found, so keep to steps that are true for this kind of item, and tell the person to compare with their manual.' : ''}` });
+${basis === 'general' ? 'No manual was found, so keep to steps that are true for this kind of item.' : ''}` });
     const plan = await this.#json('plan', PLAN, content, { effort: 'medium', max: 12000 });
     if (!plan.steps.length) throw new HttpError(502, 'Claude wrote a guide with no steps.');
     return { ...plan, basis, sources, problem };
@@ -162,8 +163,8 @@ intent:
 - answer: anything else they ask or tell you. Answer it directly.
 - danger: smoke, sparks, a shock, burning, gas or an injury happening now.
 - unfinished: the sentence was cut off in the middle. not_for_me: noise, or talking to someone else.
-say: your spoken answer, only for answer. Leave it empty for the rest, because the app speaks the step itself.
-ask_photo: true only if seeing it would really help and your answer asks them to show you. Don't ask again if they just sent one.
+say: your spoken answer. Always fill it for answer, and leave it empty for the rest, because the app speaks those itself. They already heard the step, so never repeat it. Only the repeat intent does that.
+ask_photo: true if seeing it would really help. The camera then opens at once, so say is only a short request of at most ten words, such as "Show me the back and I'll find it." Don't ask again if they just sent one or didn't want to.
 lesson: only when the person has just reported a mistake they made or a trick that worked, in one sentence useful to the next person, with no personal details. Otherwise null.`);
   }
 
