@@ -60,6 +60,11 @@ const sharedPhoto = (folder) => async (_b, req) => {
 
 const common = {
   'POST /api/listen': async (b, req) => clip(b, req.headers['content-type']),
+  'POST /api/speak': async (b) => {
+    const text = String(json(b).text ?? '').trim().slice(0, 600);
+    if (!text) throw new HttpError(400, 'There is nothing to say.');
+    return { audio: (await gateway.speak(text)).toString('base64') };
+  },
 };
 
 // ---------- main ----------
@@ -84,8 +89,15 @@ function mainRoutes() {
     save();
   }
 
+  const shelfOf = ({ brand, device, category }) => ({ brand, device, category });
+  // Guides shared before the library had shelves get theirs once.
+  (async () => {
+    for (const g of Object.values(guides)) if (!g.category) { Object.assign(g, await brain.shelf(g)); save(); }
+  })().catch((e) => console.error(e));
+
   async function publish(j, guide, photos, manual) {
     const known = guides[j.guideId ?? j.newGuideId];
+    if (!guide.category) Object.assign(guide, known?.category ? shelfOf(known) : await brain.shelf(guide));
     // Kept on the job, so sharing again after a failure continues the same guide.
     const guideId = known ? (j.guideId ?? j.newGuideId) : (j.newGuideId ??= `${slug(guide.item)}-${id(5)}`);
     save();
@@ -99,7 +111,7 @@ function mainRoutes() {
     const checkpoint = await driver.checkpoint(g.sprite, `${guide.title} after ${g.jobs + 1} job(s)`);
     writeJson(at(`library/${guideId}.json`), guide); // A copy here, so the library page doesn't have to wake the expert.
     for (const p of photos) fs.writeFileSync(at(`library/${p.file}.jpg`), p.data, { mode: 0o600 });
-    guides[guideId] = { ...g, url, checkpoint, jobs: g.jobs + 1, item: guide.item, title: guide.title, mode: guide.mode, folder, at: new Date().toISOString() };
+    guides[guideId] = { ...g, url, checkpoint, jobs: g.jobs + 1, item: guide.item, title: guide.title, mode: guide.mode, ...shelfOf(guide), folder, at: new Date().toISOString() };
     save();
     await library.index(guideId, guide, g.jobs + 1);
     return { guideId, url, folder: `https://app.box.com/folder/${folder}` };
@@ -117,7 +129,7 @@ function mainRoutes() {
   }
   const card = async ([guideId, g]) => {
     const steps = (await guideOf(guideId).catch((e) => { console.error(e); return null; }))?.steps ?? [];
-    return { guideId, item: g.item, title: g.title, mode: g.mode, jobs: g.jobs, steps: steps.length,
+    return { guideId, item: g.item, title: g.title, mode: g.mode, ...shelfOf(g), jobs: g.jobs, at: g.at, steps: steps.length,
       lessons: steps.reduce((n, x) => n + (x.lessons?.length ?? 0), 0), cover: steps.flatMap((x) => x.photos ?? []).at(-1)?.file ?? null };
   };
 
@@ -126,15 +138,15 @@ function mainRoutes() {
     routes: {
       ...common,
       'GET /api/state': async () => ({ role: 'main', driver: driver.kind, guides: Object.keys(guides).length }),
-      'POST /api/ask': async (b) => brain.ask(String(json(b).text ?? '').slice(0, 1000)),
+      'POST /api/ask': async (b) => { const { text, before } = json(b); return brain.ask(String(text ?? '').slice(0, 1000), before); },
       'POST /api/library': async (b) => {
         const q = String(json(b).q ?? '').trim().slice(0, 300), all = Object.entries(guides).sort(([, x], [, y]) => String(y.at ?? '').localeCompare(String(x.at ?? '')));
-        if (!q) return { guides: await Promise.all(all.slice(0, 60).map(card)) };
+        if (!q) return { guides: await Promise.all(all.slice(0, 200).map(card)) };
         const words = q.toLowerCase().split(/\s+/);
-        const named = all.filter(([, g]) => words.every((w) => `${g.item} ${g.title}`.toLowerCase().includes(w))).map(([k]) => k);
+        const named = all.filter(([, g]) => words.every((w) => `${g.item} ${g.title} ${g.brand} ${g.device} ${g.category}`.toLowerCase().includes(w))).map(([k]) => k);
         // Pinecone also finds guides that mean the same in other words.
         let meant = [], searchError;
-        try { meant = (await library.find(q, null, 20)).map((h) => h.guide_id).filter((k) => guides[k]); } catch (e) { console.error(e); searchError = e.message; }
+        try { meant = (await library.find(q, null, 40)).map((h) => h.guide_id).filter((k) => guides[k]); } catch (e) { console.error(e); searchError = e.message; }
         return { guides: await Promise.all([...new Set([...named, ...meant])].map((k) => card([k, guides[k]]))), searchError };
       },
       'GET /api/guide': async (_b, req) => { const k = new URL(req.url, 'http://x').searchParams.get('id'); return { guideId: k, jobs: guides[k]?.jobs, guide: await guideOf(k) }; },
@@ -233,11 +245,13 @@ function machineRoutes() {
   });
 
   return {
+    // The front page talks to this copy directly, so the person stays on one page with the sound and microphone on.
+    friend: new URL(config.main).origin,
     routes: {
       ...common,
       'GET /api/state': async () => view(),
       'POST /api/retry': async () => { if (job.phase === 'planning') plan(); return view(); },
-      'POST /api/hello': async () => voiced(job.phase === 'guiding' ? `${job.guideId ? "Hi. Someone has done this before, so I'll share what they learned." : `Hi. Let’s do it: ${job.plan.title}.`} ${flow.stepSpeech(job)}` : null),
+      'POST /api/hello': async () => voiced(flow.greeting(job)),
       'POST /api/turn': async (b, req) => {
         if (/json/.test(req.headers['content-type'] ?? '')) return turn(String(json(b).text ?? '').slice(0, 1000));
         const h = await clip(b, req.headers['content-type']);
@@ -306,9 +320,10 @@ async function readBody(req) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const cors = app.friend && req.headers.origin === app.friend ? { 'access-control-allow-origin': app.friend, 'access-control-allow-headers': 'content-type, x-easyfix-key', 'access-control-max-age': '600', vary: 'origin' } : {};
   const send = (status, type, body) => {
-    res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; script-src 'self' blob:; frame-ancestors 'none'" });
+    res.writeHead(status, { ...cors, 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+      'content-security-policy': "default-src 'self'; connect-src 'self' https://*.sprites.app; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; script-src 'self' blob:; frame-ancestors 'none'" });
     res.end(body);
   };
   try {
@@ -322,6 +337,7 @@ const server = http.createServer(async (req, res) => {
       up.on('error', () => (res.headersSent ? res.destroy() : send(502, 'text/plain', 'This copy is not answering.')));
       return req.pipe(up);
     }
+    if (req.method === 'OPTIONS') return send(204, 'text/plain');
     if (pathname === '/health') return send(200, 'application/json', JSON.stringify({ ok: true, role: config.role }));
     if (req.method === 'GET' && STATIC[pathname]) return send(200, ...STATIC[pathname]);
     const route = `${req.method} ${pathname}`;

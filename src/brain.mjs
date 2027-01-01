@@ -8,8 +8,13 @@ const str = { type: 'string' }, bool = { type: 'boolean' };
 const orNull = (t) => ({ anyOf: [t, { type: 'null' }] });
 export const HAZARDS = ['none', 'electric', 'pressure', 'heat', 'chemical', 'sharp', 'other'];
 
+// The shelves of the library.
+const CATEGORIES = ['Kitchen', 'Cleaning', 'Furniture', 'Electronics', 'Computers and phones', 'Car and bike', 'Garden and tools', 'Lights and power', 'Plumbing', 'Heating and cooling', 'Toys and hobbies', 'Other'];
+const SHELF = { brand: str, device: str, category: { type: 'string', enum: CATEGORIES } };
+const SHELF_RULES = 'brand: the maker as it writes its own name, such as IKEA or BLACK+DECKER, or an empty string if unknown. device: the kind of thing in one to three lowercase words, singular, such as remote control or pressure washer. category: the best shelf for it.';
+
 const PLAN = obj({
-  item: str, title: str, unplug_first: bool,
+  item: str, title: str, ...SHELF, unplug_first: bool,
   steps: { type: 'array', items: obj({ title: str, say: str, check: str, part: str, hazard: { type: 'string', enum: HAZARDS }, must_confirm: bool }) },
 });
 const LESSON = orNull(obj({ kind: { type: 'string', enum: ['mistake', 'tip'] }, text: str }));
@@ -25,7 +30,7 @@ const PHOTO = obj({
   step_done: bool, say: str, lesson: LESSON,
 });
 const TRIAGE = obj({ simple: bool });
-const ASK = obj({ mode: { type: 'string', enum: ['setup', 'repair'] }, item: str, goal: str });
+const ASK = obj({ mode: { type: 'string', enum: ['setup', 'repair'] }, item: str, goal: str, say: str });
 const LABEL = obj({ readable: bool, item: str, model: str });
 
 const VOICE = `You are Easyfix, a friendly voice companion who helps one person set up, fix or use something while their hands are busy.
@@ -91,11 +96,17 @@ Note the steps in order, the names of the parts, every safety warning that matte
     return { notes, sources: [...sources].map(([url, title]) => ({ url, title })).slice(0, 5) };
   }
 
-  /** What the person wants, from one spoken sentence. */
-  ask(text) {
-    return this.#json('ask', ASK, `The person said: ${JSON.stringify(text)}
+  /** Where a guide belongs in the library, for guides that don't say. */
+  shelf({ item, title }) {
+    return this.#json('shelf', obj(SHELF), `Item: ${item}\nGuide: ${title}\n${SHELF_RULES}`);
+  }
+
+  /** What the person wants, from one spoken sentence. `before` is what was understood so far. */
+  ask(text, before = null) {
+    return this.#json('ask', ASK, `${before ? `So far you understood: ${JSON.stringify(before)}. Keep what still holds and change what they correct or add.\n` : ''}The person said: ${JSON.stringify(text)}
 mode: setup for installing, assembling, connecting or learning to use something. repair for fixing, replacing a part, changing batteries or cleaning a fault.
-item: the thing itself, with brand and model if they said it. goal: what they want to do, as a short phrase. Keep their words and don't add facts.`);
+item: the thing itself, with brand and model if they said it. goal: what they want to do, as a short phrase. Keep their words and don't add facts. Use an empty string for what they haven't said.
+say: one short spoken sentence. If you know the item, say back what you'll do together and ask if that's right. If you don't, ask what it is.`);
   }
 
   /** `quick` skips the manual search, for when the person is waiting in the middle of a conversation. */
@@ -118,7 +129,8 @@ item: the thing itself, with brand and model if they said it. goal: what they wa
 Item: ${job.item}
 Goal: ${job.problem || (job.mode === 'repair' ? 'repair it. The problem was not described' : 'first-time setup, ending with a short first use and a safe shutdown')}
 Write only the steps this goal needs, one physical action each, in a safe order. A simple job takes 2 to 4 steps. A big one takes up to 14. Don't add steps for finding model numbers, reading the manual or contacting support.
-title: a few words. say: what the companion says aloud, naming the part and where it is. check: a yes-or-no question that confirms the step is really finished.
+title: a few words. ${SHELF_RULES}
+say: what the companion says aloud, naming the part and where it is. check: a yes-or-no question that confirms the step is really finished.
 part: the one part to circle in a photo. hazard: the main danger in the step, or none.
 must_confirm: true only where a mistake could injure someone or ruin the item, such as the moment of plugging in something wet. Most guides have none, and never more than three.
 unplug_first: true only if the item has a mains cord and has to be unplugged while the person works on it. Always false for battery items and things with no power.

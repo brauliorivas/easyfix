@@ -6,7 +6,7 @@ A hands-free voice companion that helps you set up or repair something. Every fi
 2. If someone has already done it, you get your own fork of that expert. If not, Easyfix reads the manual first.
 3. It talks you through the steps, and you can ask anything, skip ahead or change your mind. The microphone stays on, so your hands stay free.
 4. If you're stuck, the camera opens in the page. Show it the part and it circles what you asked about.
-5. When you finish, you choose whether to share the steps and lessons. They go to the **Library**, which anyone using the app can search and start from.
+5. When you finish, you choose whether to share the steps and lessons. They go to the **Library**, which anyone using the app can search, filter by category, device or brand, and start from.
 
 ## How it's built
 

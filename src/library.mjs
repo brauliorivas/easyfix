@@ -47,9 +47,9 @@ export class Library {
   async index(guideId, guide, jobs) {
     await this.ensureIndex();
     const lessons = guide.steps.flatMap((s, i) => s.lessons.map((l) => ({ ...l, step: i + 1, title: s.title })));
-    const base = { guide_id: guideId, item: guide.item, mode: guide.mode };
+    const base = { guide_id: guideId, item: guide.item, mode: guide.mode, brand: guide.brand ?? '', device: guide.device ?? '', category: guide.category ?? '' };
     const records = [
-      { _id: guideId, ...base, kind: 'guide', title: guide.title, lessons: lessons.length, jobs, text: `${guide.mode === 'repair' ? 'Repair' : 'Set up'} ${guide.item}: ${guide.title}` },
+      { _id: guideId, ...base, kind: 'guide', title: guide.title, lessons: lessons.length, jobs, text: `${guide.mode === 'repair' ? 'Repair' : 'Set up'} ${guide.item}: ${guide.title}. ${base.brand} ${base.device}, ${base.category}` },
       ...guide.steps.map((s, i) => ({ _id: `${guideId}-step-${i + 1}`, ...base, kind: 'step', step: i + 1, text: `${s.title}. ${s.say}` })),
       ...lessons.map((l, i) => ({ _id: `${guideId}-lesson-${i + 1}`, ...base, kind: 'lesson', step: l.step, text: `${l.kind} at "${l.title}": ${l.text}` })),
     ];

@@ -31,6 +31,7 @@ input::placeholder{color:var(--dim);opacity:1}
 form>button{margin-top:10px}form>.go{margin-top:22px}
 .ask{display:grid;grid-template-columns:1fr auto;gap:10px;margin:0 0 18px}.ask>.go{margin:0}
 
+.intake .orb-box{height:240px}
 .home{text-align:center}.home .orb-box{margin-bottom:22px}.home h2,.home .stack{text-align:left}
 .heard{font-size:20px}
 .orb-box{position:relative;display:grid;place-items:center;margin:0 -20px;height:300px}
@@ -62,9 +63,22 @@ footer .orb-box{height:min(232px,30dvh)}footer .orb{width:112px;height:112px}
 .talk .me{width:fit-content;max-width:86%;margin-left:auto;padding:10px 14px;border-radius:18px 18px 4px 18px;background:var(--glass);font-size:17px;color:var(--dim)}
 figure{margin:0 0 14px}figure canvas,figure img{width:auto;max-width:100%;max-height:36dvh;display:block;margin:0 auto;border-radius:18px}figcaption{margin-top:6px;font-weight:600}
 
-.search{position:relative;margin:0 0 12px}.search svg{position:absolute;left:16px;top:15px;color:var(--dim)}.search input{padding-left:52px}
-.tabs{display:flex;gap:8px;margin:0 0 18px}.tabs button{min-height:44px;padding:6px 16px;border-radius:99px;font-size:16px}
-.tabs [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+body.roomy main{max-width:1120px}
+.finder{position:sticky;top:calc(env(safe-area-inset-top) + 64px);z-index:2;margin:0 0 16px}
+.search{display:flex;border:2px solid var(--mode);border-radius:18px;background:var(--glass);overflow:hidden}.search:focus-within{box-shadow:0 0 24px color-mix(in srgb,var(--mode) 45%,transparent)}
+.search input[type=search]{flex:1;border:0;border-radius:0;background:none;outline:0}
+.search button{margin:0;width:54px;flex:none;border:0;border-radius:0;padding:0;display:grid;place-items:center}.search .key{background:none;color:var(--mode)}
+.search [data-mood=listening],.search [data-mood=hearing]{background:var(--mode);color:var(--on)}
+.hints{position:absolute;left:0;right:0;top:calc(100% + 6px);padding:6px;border-radius:18px;border:1px solid var(--line);background:#0b1122;box-shadow:0 18px 50px #000a}
+.hints button{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;padding:8px 12px;border:0;background:none;text-align:left;font-weight:500}.hints span{flex:1;min-width:0}.hints small,.hints svg{color:var(--dim)}.hints svg{width:20px;height:20px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 12px}.total{order:3;flex:1 0 100%;margin:0;color:var(--dim);font-size:16px}
+.tools button,select{min-height:48px;padding:8px 16px;border-radius:14px;font-size:16px}.tools button{display:flex;align-items:center;gap:8px}.tools svg{width:20px;height:20px}
+select{font:inherit;font-size:16px;font-weight:600;margin-left:auto;border:1px solid var(--line);background:var(--glass);color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.chips:empty{display:none}.chips button{display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 14px;border-radius:99px;font-size:16px;border-color:var(--mode)}.chips svg{width:14px;height:14px}.chips .plain{border:0;background:none;color:var(--mode)}
+.library aside{display:none}
+.filters fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:0 0 14px}.filters fieldset:first-child{border:0}.filters legend{float:left;width:100%;padding:14px 0 6px;font-weight:650}
+.filters label{clear:both;display:flex;align-items:center;gap:12px;min-height:44px;margin:0;font-weight:400;cursor:pointer}.filters span{flex:1;min-width:0}.filters small{color:var(--dim)}
+@media (min-width:860px){.library{display:grid;grid-template-columns:240px 1fr;gap:36px;align-items:start}.library aside{display:block}.narrow{display:none!important}.total{order:0;flex:1}.roomy .cards{grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}}
 .cards{display:grid;gap:12px;margin-bottom:14px}
 .card{display:grid;grid-template-columns:92px 1fr;gap:14px;align-items:center;padding:12px;text-align:left;font-weight:400;width:100%}
 .cover{width:92px;height:92px;border-radius:12px;overflow:hidden;display:grid;place-items:center;background:color-mix(in srgb,var(--mode) 16%,#0a1020);color:var(--mode)}

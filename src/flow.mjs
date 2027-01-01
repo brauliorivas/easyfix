@@ -110,6 +110,15 @@ export async function hear(job, text, think) {
   return reply(t.say || stepSpeech(job, { again: true }), { askPhoto: t.ask_photo });
 }
 
+/** The first words when somebody opens the job, or comes back to it. */
+export function greeting(job) {
+  if (job.phase === 'halted') return "We're stopped for safety. Tell me it is safe when you want to go on.";
+  if (job.phase === 'confirm') return `Welcome back. ${job.plan.steps[job.step].check} Say yes or no.`;
+  if (job.phase !== 'guiding') return null;
+  if (job.log.length) return `Welcome back. ${stepSpeech(job, { again: true })}`;
+  return `${job.guideId ? "Someone has done this before, so I'll share what they learned." : `Let's do it: ${job.plan.title}.`} ${stepSpeech(job)}`;
+}
+
 export function seen(job, r, again = false) {
   learn(job, r.lesson);
   let say = r.say;
@@ -126,6 +135,6 @@ export function shareable(job, photos = []) {
       .slice(-6),
     photos: [...(s.photos ?? []), ...photos.filter((p) => p.step === i).map(({ file, label }) => ({ file, label }))].slice(-3),
   }));
-  const { item, title, unplug_first, basis, sources } = job.plan;
-  return { mode: job.mode, item, title, unplug_first, basis, sources, steps };
+  const { item, title, brand, device, category, unplug_first, basis, sources } = job.plan;
+  return { mode: job.mode, item, title, brand, device, category, unplug_first, basis, sources, steps };
 }

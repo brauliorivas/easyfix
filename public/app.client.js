@@ -14,13 +14,15 @@ const fail = (e) => h('p', { className: 'error', role: 'alert' }, e.message ?? S
 const slot = `easyfix:${location.pathname}`;
 const given = new URLSearchParams(location.hash.slice(1)).get('key');
 if (given) { localStorage.setItem(slot, given); history.replaceState(null, '', location.pathname); }
-let key = localStorage.getItem(slot) ?? '';
+/** Who the page is talking to: the Sprite that served it, or the private copy of an open job. */
+const front = { base: '', key: localStorage.getItem(slot) ?? '' };
+let here = front;
 
 async function api(path, body, type) {
   const raw = body instanceof Blob;
-  const r = await fetch(`api/${path}`, {
+  const r = await fetch(`${here.base}api/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { 'x-easyfix-key': key, ...(body === undefined ? {} : { 'content-type': raw ? type : 'application/json' }) },
+    headers: { 'x-easyfix-key': here.key, ...(body === undefined ? {} : { 'content-type': raw ? type : 'application/json' }) },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   }).catch(() => { throw new Error("Can't reach Easyfix. Check your connection."); });
   const j = await r.json().catch(() => ({ error: `Easyfix answered ${r.status}.` }));
@@ -28,22 +30,73 @@ async function api(path, body, type) {
   return j;
 }
 
-// ---------- microphone: always on, one clip per pause ----------
-let audio = null;
-let speaker = null;
-async function wakeAudio() {
+// ---------- sound: everything Easyfix says is spoken ----------
+let audio = null, speaker = null, playing = null;
+/** Phones only allow sound after a tap, so every tap tries to switch it on. */
+function wakeAudio() {
   if (!audio) { audio = new AudioContext(); speaker = audio.createAnalyser(); speaker.fftSize = 512; speaker.connect(audio.destination); }
-  if (audio.state !== 'running') await audio.resume();
+  if (audio.state !== 'running') audio.resume().catch(() => {});
   return audio;
 }
+for (const type of ['click', 'touchend', 'keydown']) addEventListener(type, wakeAudio, { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && audio) wakeAudio(); });
+const soundOn = () => audio?.state === 'running';
+
+/** Each page that opens gets a new number. Whatever an older one was still saying or doing then stops. */
+let visit = 0;
+const still = (at) => { if (at !== visit) throw null; };
+const hush = () => playing?.stop();
+
+/** Plays speech to its end. If the phone is holding the sound back, it waits for the next tap, so no words are lost. */
+async function sound(b64, orb) {
+  const at = visit, ctx = wakeAudio();
+  const buf = await ctx.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+  await new Promise((r) => setTimeout(r, soundOn() ? 0 : 250));
+  if (!soundOn()) {
+    still(at); orb?.set('speaking', 'Tap anywhere to hear me', 'Turn the sound on');
+    await new Promise((r) => { const on = () => { if (soundOn() || at !== visit) { ctx.removeEventListener('statechange', on); clearInterval(t); r(); } }; const t = setInterval(on, 300); ctx.addEventListener('statechange', on); });
+  }
+  still(at); hush();
+  orb?.set('speaking', 'Speaking. Tap to skip', 'Skip');
+  await new Promise((done) => { const me = playing = ctx.createBufferSource(); me.buffer = buf; me.connect(speaker); me.onended = () => { if (playing === me) playing = null; done(); }; me.start(); });
+  still(at);
+  await new Promise((r) => setTimeout(r, 250)); // Let the room go quiet, so it doesn't hear itself.
+  still(at);
+}
+const lines = new Map();
+/** Gets a fixed line ready early, so it starts the moment it is needed. */
+function prepare(text) {
+  if (!lines.has(text)) { const got = api('speak', { text }); got.catch(() => lines.delete(text)); lines.set(text, got); }
+  return lines.get(text);
+}
+/** Says something that isn't an answer from the job. The words are on the screen too, so a failure here stops nothing. */
+async function speak(text, orb) {
+  const at = visit;
+  const r = await prepare(text).catch((e) => { console.warn(e.message); return null; });
+  still(at);
+  if (r) await sound(r.audio, orb);
+}
+
+// ---------- microphone and camera: asked for once ----------
+// Firefox asks again each time a page opens one of them. There they are kept, switched off, until the next use.
+const FIREFOX = /firefox/i.test(navigator.userAgent);
+const devices = {};
+async function open(name, wants) {
+  const kept = await devices[name];
+  if (kept?.getTracks().every((t) => t.readyState === 'live')) { kept.getTracks().forEach((t) => { t.enabled = true; }); return kept; }
+  devices[name] = navigator.mediaDevices.getUserMedia(wants);
+  devices[name].catch(() => { devices[name] = null; });
+  return devices[name];
+}
+const release = (stream) => stream?.getTracks().forEach((t) => { if (FIREFOX) t.enabled = false; else t.stop(); });
 
 class Ears {
   constructor({ onClip, onLevel, onStart }) { Object.assign(this, { onClip, onLevel, onStart }); this.muted = false; this.reset(); this.floor = 0.004; }
   reset() { this.pre = []; this.clip = null; this.loud = 0; this.quiet = 0; this.voiced = 0; }
   async open() {
-    const ctx = await wakeAudio();
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    const code = `registerProcessor('ears',class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0}process(i){const c=i[0][0];if(c)for(const s of c){this.b[this.n++]=s;if(this.n===1024){this.port.postMessage(this.b.slice());this.n=0}}return true}})`;
+    const ctx = wakeAudio();
+    this.stream = await open('mic', { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const code = `registerProcessor('ears',class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0;this.on=true;this.port.onmessage=()=>{this.on=false}}process(i){for(const s of i[0][0]??new Float32Array(128)){this.b[this.n++]=s;if(this.n===1024){this.port.postMessage(this.b.slice());this.n=0}}return this.on}})`; // No input counts as silence.
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     await ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
     this.node = new AudioWorkletNode(ctx, 'ears', { numberOfOutputs: 1 });
@@ -51,7 +104,7 @@ class Ears {
     this.source = ctx.createMediaStreamSource(this.stream);
     this.source.connect(this.node).connect(ctx.destination); // Silent output; it keeps the node running on iPhone.
   }
-  close() { this.stream?.getTracks().forEach((t) => t.stop()); this.source?.disconnect(); this.node?.disconnect(); }
+  close() { release(this.stream); this.source?.disconnect(); this.node?.port.postMessage('stop'); this.node?.disconnect(); }
   mute(on) { this.muted = on; if (on) this.reset(); }
   hear(frame, rate) {
     if (this.muted) return;
@@ -95,7 +148,7 @@ function wav(frames, rate) {
 const ICON = {
   mic: 'M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4Zm7-4a7 7 0 0 1-14 0M12 18v4M8 22h8',
   camera: 'M3 8h4l2-3h6l2 3h4v12H3ZM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
-  check: 'M4 12.5 10 18 20 6', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', close: 'M5 5l14 14M19 5 5 19', search: 'M10.5 18a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM16 16l5 5', picture: 'M3 5h18v14H3ZM3 16l5-5 4 4 3-3 6 6',
+  filter: 'M4 6h16M7 12h10M10 18h4', check: 'M4 12.5 10 18 20 6', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', close: 'M5 5l14 14M19 5 5 19', search: 'M10.5 18a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM16 16l5 5', picture: 'M3 5h18v14H3ZM3 16l5-5 4 4 3-3 6 6',
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -159,12 +212,12 @@ function pickFile() {
 let shutter = null;
 async function takePhoto(hint = '') {
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } }); } catch { return pickFile(); }
+  try { stream = await open('camera', { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } }); } catch { return pickFile(); }
   const video = h('video', { muted: true, autoplay: true, playsInline: true });
   video.srcObject = stream;
   const box = h('dialog', { className: 'camera', 'aria-label': 'Camera' });
   return new Promise((resolve) => {
-    const end = (photo) => { shutter = null; stream.getTracks().forEach((t) => t.stop()); box.close(); box.remove(); resolve(photo); };
+    const end = (photo) => { shutter = null; release(stream); box.close(); box.remove(); resolve(photo); };
     shutter = { shoot: () => {
       if (!video.videoWidth) return;
       const c = h('canvas', { width: video.videoWidth, height: video.videoHeight });
@@ -198,62 +251,101 @@ function circle(canvas, box) {
 const base64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(new Error("That file can't be read.")); r.readAsDataURL(file); });
 
 const LABEL = { setup: 'Set up', repair: 'Repair' };
-let homeUrl = './';
+let homeUrl = '';
 function band(mode, item) {
   document.body.dataset.mode = mode ?? '';
-  $('#brand').href = homeUrl;
+  $('#brand').href = homeUrl || '#';
   $('#mode').textContent = LABEL[mode] ?? ''; $('#mode').hidden = !LABEL[mode];
   $('#item').textContent = item ?? '';
   $('#to-library').href = `${homeUrl}#library`;
 }
+/** Every page starts here: the last one goes quiet and its microphone closes. */
+function page(...about) {
+  visit++; hush(); once?.stop(); shutter?.close(); ears?.close(); ears = null;
+  mood = 'off'; photoView = last = shareView = null; sent.clear();
+  dock.hidden = true; dock.replaceChildren(); $('#all')?.remove(); document.body.classList.remove('roomy');
+  band(...about); scrollTo(0, 0);
+  return visit;
+}
 
 // ---------- home ----------
 function askCode(wrong) {
-  band(); $('#to-library').hidden = true;
+  page(); $('#to-library').hidden = true;
   const input = h('input', { type: 'password', id: 'code', autocomplete: 'current-password' });
   show(h('h1', {}, 'Enter the access code'), wrong && fail('That code didn’t work.'),
-    h('form', { className: 'stack', onsubmit: (e) => { e.preventDefault(); key = input.value.trim(); localStorage.setItem(slot, key); boot(); } }, h('label', { htmlFor: 'code' }, 'Access code'), input, h('button', { className: 'go' }, 'Continue')));
+    h('form', { className: 'stack', onsubmit: (e) => { e.preventDefault(); front.key = input.value.trim(); localStorage.setItem(slot, front.key); boot(); } }, h('label', { htmlFor: 'code' }, 'Access code'), input, h('button', { className: 'go' }, 'Continue')));
 }
 const jobs = () => JSON.parse(localStorage.getItem('easyfix:jobs') ?? '[]');
 const remember = (job) => localStorage.setItem('easyfix:jobs', JSON.stringify([job, ...jobs()].slice(0, 5)));
+const jobHash = (j) => `job=${encodeURIComponent(j.url.split('#')[0])}`;
 
-/** Listens for one sentence. Resolves to its text. */
+/** Listens for one sentence. Resolves to its text, or to an empty string if it wasn't clear. */
 let once = null;
 async function hearOnce(orb) {
+  const at = visit;
   let timer; const mic = new Ears({ onLevel: (v) => { orb.level = v; }, onStart: () => orb.set('hearing', 'I hear you') });
   try {
     const clip = await new Promise((ok, no) => {
       once = { stop: () => no(null) };
-      mic.onClip = (c) => { if (c) ok(c); else orb.set('listening', 'Listening'); };
-      orb.set('listening', 'Listening', 'Stop listening');
-      mic.open().catch(() => no(new Error('Allow the microphone, or type it instead.')));
-      timer = setTimeout(() => no(new Error('I didn’t hear anything. Tap and try again.')), 20_000);
+      mic.onClip = (c) => { if (c) ok(c); else orb.set('listening', 'Listening', 'Stop listening'); };
+      orb.set('thinking', 'Opening the microphone');
+      mic.open().then(() => orb.set('listening', 'Listening', 'Stop listening'), () => no(new Error('I can’t use the microphone. Allow it in the browser, or type instead.')));
+      timer = setTimeout(() => no(null), 25_000);
     });
     mic.close(); orb.set('thinking', 'Thinking');
     const { text } = await api('listen', clip, 'audio/wav');
-    if (!text) throw new Error('I didn’t catch that. Tap and try again.');
+    still(at);
     return text;
   } finally { clearTimeout(timer); mic.close(); once = null; }
 }
-
-function home() {
-  band();
+/** Says a line and waits for the spoken answer. */
+async function converse(orb, line) {
+  for (let i = 0; ; i++) {
+    await speak(line, orb);
+    const text = await hearOnce(orb);
+    if (text) return text;
+    line = 'Sorry, I didn’t catch that. Could you say it again?';
+    if (i === 2) throw new Error('I still can’t hear you well. You can type it instead.');
+  }
+}
+/** An orb for the pages before a job. Tapping it skips the speech, stops the listening, or starts over with `begin`. */
+function talker(begin, rest = 'Tap and tell me') {
   const note = h('div', { 'aria-live': 'polite' });
-  const understand = async (text) => {
-    orb.set('thinking', 'Thinking'); note.replaceChildren(h('p', { className: 'heard' }, `“${text}”`));
-    intake(await api('ask', { text }));
+  const off = () => orb.set('off', rest, 'Talk to Easyfix');
+  const quiet = () => { visit++; hush(); once?.stop(); off(); };
+  /** Runs one part of the conversation and drops the part before it. Errors are shown and spoken. */
+  const run = async (fn) => {
+    quiet(); const at = visit;
+    try { await fn(); } catch (e) {
+      if (!e || at !== visit) return at === visit && off();
+      note.replaceChildren(fail(e)); await speak(e.message, orb).catch(() => {});
+    }
+    if (at === visit) off();
   };
-  const guard = async (fn) => { try { await fn(); } catch (e) { if (e) note.replaceChildren(fail(e)); orb.set('off', 'Tap and tell me', 'Talk to Easyfix'); } };
-  const orb = new Orb(() => (once ? once.stop() : guard(async () => { note.replaceChildren(); await understand(await hearOnce(orb)); })));
-  orb.set('off', 'Tap and tell me', 'Talk to Easyfix');
+  const orb = new Orb(() => { if (playing) hush(); else if (once) once.stop(); else if (orb.mood === 'off') run(begin); });
+  off();
+  return { orb, note, run, quiet };
+}
+
+const HELLO = 'Hi. What are we fixing today?';
+function home() {
+  page();
+  const understand = async (text) => {
+    const at = visit;
+    orb.set('thinking', 'Thinking'); note.replaceChildren(h('p', { className: 'heard' }, `“${text}”`));
+    const r = await api('ask', { text }); still(at);
+    intake(r);
+  };
+  const { orb, note, run } = talker(async () => { note.replaceChildren(); await understand(await converse(orb, HELLO)); }, 'Tap to start talking');
   show(h('div', { className: 'home' },
     h('h1', {}, 'What are we fixing?'),
-    h('p', { className: 'dim' }, 'Say it your way, like “change the batteries in my remote”.'),
+    h('p', { className: 'dim' }, 'Tap once and we’ll talk from there. Turn your sound up.'),
     orb.view, note,
-    h('form', { className: 'ask', onsubmit: (e) => { e.preventDefault(); const t = e.target.elements.q.value.trim(); if (t) guard(() => understand(t)); } },
+    h('form', { className: 'ask', onsubmit: (e) => { e.preventDefault(); const t = e.target.elements.q.value.trim(); if (t) run(() => understand(t)); } },
       h('input', { type: 'text', name: 'q', 'aria-label': 'Type what you want to do', placeholder: 'Or type it here', autocomplete: 'off' }), h('button', { className: 'go' }, 'Go')),
     h('div', { className: 'pair' }, h('button', { className: 'choice setup', onclick: () => intake({ mode: 'setup' }) }, 'Set up'), h('button', { className: 'choice repair', onclick: () => intake({ mode: 'repair' }) }, 'Repair')),
-    jobs().length > 0 && [h('h2', {}, 'Your jobs'), h('div', { className: 'stack' }, jobs().map((j) => h('a', { className: `row ${j.mode}`, href: j.url }, h('b', {}, j.item), h('span', {}, j.problem || LABEL[j.mode]))))]));
+    jobs().length > 0 && [h('h2', {}, 'Your jobs'), h('div', { className: 'stack' }, jobs().map((j) => h('a', { className: `row ${j.mode}`, href: `#${jobHash(j)}` }, h('b', {}, j.item), h('span', {}, j.problem || LABEL[j.mode]))))]));
+  prepare(HELLO).catch(() => {});
 }
 
 // ---------- library ----------
@@ -266,101 +358,203 @@ function sharedPhoto(file, alt) {
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const card = (g, onclick) => h('button', { type: 'button', className: `card ${g.mode}`, onclick },
   h('span', { className: 'cover' }, g.cover ? sharedPhoto(g.cover, '') : h('i', {}, g.item.slice(0, 1))),
-  h('span', { className: 'about' }, h('em', {}, LABEL[g.mode]), h('b', {}, g.item), h('span', {}, g.title),
-    h('small', {}, [g.steps && count(g.steps, 'step'), count(g.lessons ?? 0, 'lesson'), g.jobs && `done ${count(g.jobs, 'time')}`].filter(Boolean).join(' · '))));
+  h('span', { className: 'about' }, h('em', {}, [LABEL[g.mode], g.category].filter(Boolean).join(' · ')), h('b', {}, g.item), h('span', {}, g.title),
+    h('small', {}, [g.steps && count(g.steps, 'step'), g.lessons > 0 && count(g.lessons, 'tip'), g.jobs && `done ${count(g.jobs, 'time')}`].filter(Boolean).join(' · '))));
+
+const big = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+/** Each filter says which of its options a guide belongs to. */
+const FILTERS = [
+  ['Type', (g) => [LABEL[g.mode]]],
+  ['Category', (g) => [g.category]],
+  ['Device', (g) => [big(g.device)]],
+  ['Brand', (g) => [g.brand]],
+  ['Length', (g) => [g.steps <= 4 ? '4 steps or fewer' : g.steps <= 8 ? '5 to 8 steps' : '9 steps or more']],
+  ['Includes', (g) => [g.cover && 'Photos', g.lessons > 0 && 'Tips from others']],
+];
+const SORTS = { best: 'Best match', used: 'Most used', new: 'Newest', short: 'Fewest steps' };
+const ORDER = { best: () => 0, used: (a, b) => b.jobs - a.jobs, new: (a, b) => String(b.at).localeCompare(String(a.at)), short: (a, b) => a.steps - b.steps };
+// Kept while the page is open, so coming back from a guide shows the same results.
+const shelf = { q: '', sort: 'best', picked: new Map() };
+const fits = (g, except) => FILTERS.every(([name, of]) => name === except || !shelf.picked.get(name)?.size || of(g).some((v) => shelf.picked.get(name).has(v)));
 
 function libraryPage() {
-  band();
-  const list = h('div', { className: 'cards', 'aria-live': 'polite' }), q = h('input', { type: 'search', id: 'q', placeholder: 'A device, a brand or a problem', autocomplete: 'off', 'aria-label': 'Search the library' });
-  let only = '', found = [], asked = 0;
+  page(); document.body.classList.add('roomy');
+  let found = [], all = null, asked = 0;
+  const q = h('input', { type: 'search', id: 'q', value: shelf.q, placeholder: 'Search the library', autocomplete: 'off', 'aria-label': 'Search the library', enterKeyHint: 'search' });
+  const hints = h('div', { className: 'hints', hidden: true }), chips = h('div', { className: 'chips' }), total = h('p', { className: 'total', role: 'status' });
+  const cards = h('div', { className: 'cards' }, h('p', { className: 'dim' }, 'Loading…')), side = h('div', { className: 'filters' });
+  const seeAll = h('button', { type: 'button', className: 'go wide', onclick: () => sheet.close() });
+  const sheet = h('dialog', { className: 'sheet', 'aria-label': 'Filters', onclick: (e) => { if (e.target === sheet) sheet.close(); }, onclose: () => wide.append(side) });
+  const wide = h('aside', { 'aria-label': 'Filters' }, side);
+  sheet.append(h('div', {}, h('button', { type: 'button', className: 'key close', 'aria-label': 'Close the filters', onclick: () => sheet.close() }, icon('close')), h('h2', {}, 'Filters'), h('div', { className: 'slot' }), seeAll));
+  const filterButton = h('button', { type: 'button', className: 'narrow', onclick: () => { sheet.querySelector('.slot').append(side); sheet.showModal(); } });
+  const sort = h('select', { 'aria-label': 'Sort', onchange: () => { shelf.sort = sort.value; draw(); } }, Object.entries(SORTS).map(([value, name]) => h('option', { value, selected: value === shelf.sort }, name)));
+  const pick = (name, value) => {
+    const set = shelf.picked.get(name) ?? new Set();
+    if (!set.delete(value)) set.add(value);
+    shelf.picked.set(name, set); draw();
+  };
+  const clear = () => { shelf.picked.clear(); draw(); };
+
   const draw = () => {
-    const some = found.filter((g) => !only || g.mode === only);
-    list.replaceChildren(...(some.length ? some.map((g) => card(g, () => { location.hash = `guide=${g.guideId}`; })) : [h('p', { className: 'empty' }, q.value.trim() || only ? 'Nothing like that yet. Fix it with me and yours will be the first.' : 'Nothing here yet. Finish a job and share it, and it appears here.')]));
+    const some = found.filter((g) => fits(g)).sort(ORDER[shelf.sort]);
+    const on = [...shelf.picked].flatMap(([name, set]) => [...set].map((v) => [name, v]));
+    const focused = document.activeElement?.dataset?.option;
+    side.replaceChildren(...FILTERS.map(([name, of]) => {
+      const pool = found.filter((g) => fits(g, name)), sizes = new Map([...shelf.picked.get(name) ?? []].map((v) => [v, 0]));
+      for (const g of pool) for (const v of of(g)) if (v) sizes.set(v, (sizes.get(v) ?? 0) + 1);
+      return sizes.size > 0 && h('fieldset', {}, h('legend', {}, name), [...sizes].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v, n]) =>
+        h('label', {}, h('input', { type: 'checkbox', checked: Boolean(shelf.picked.get(name)?.has(v)), 'data-option': `${name}:${v}`, onchange: () => pick(name, v) }), h('span', {}, v), h('small', {}, n))));
+    }).filter(Boolean));
+    if (focused) side.querySelector(`[data-option="${CSS.escape(focused)}"]`)?.focus();
+    filterButton.replaceChildren(icon('filter'), on.length ? `Filters (${on.length})` : 'Filters');
+    chips.replaceChildren(...on.map(([name, v]) => h('button', { type: 'button', onclick: () => pick(name, v), 'aria-label': `Remove ${v}` }, v, icon('close'))), ...(on.length > 1 ? [h('button', { type: 'button', className: 'plain', onclick: clear }, 'Clear all')] : []));
+    total.textContent = `${count(some.length, 'guide')}${shelf.q ? ` for “${shelf.q}”` : ''}`;
+    seeAll.textContent = `Show ${count(some.length, 'guide')}`;
+    cards.replaceChildren(...(some.length ? some.map((g) => card(g, () => { location.hash = `guide=${g.guideId}`; }))
+      : [h('div', { className: 'empty' }, h('p', {}, on.length ? 'No guide fits these filters.' : shelf.q ? 'Nobody has shared this one yet.' : 'Nothing here yet. Finish a job and share it, and it appears here.'),
+        on.length ? h('button', { type: 'button', onclick: clear }, 'Clear the filters') : shelf.q && h('button', { type: 'button', className: 'go', onclick: () => { location.hash = ''; } }, 'Be the first to do it'))]));
   };
   const load = async () => {
-    const mine = ++asked;
-    try { const r = await api('library', { q: q.value }); if (mine === asked) { found = r.guides; draw(); } } catch (e) { if (mine === asked) list.replaceChildren(fail(e)); }
+    const mine = ++asked; shelf.q = q.value.trim(); hints.hidden = true;
+    try { const r = await api('library', { q: shelf.q }); if (mine !== asked) return; found = r.guides; if (!shelf.q) all = found; draw(); } catch (e) { if (mine === asked) cards.replaceChildren(fail(e)); }
   };
-  let wait; q.oninput = () => { clearTimeout(wait); wait = setTimeout(load, 450); };
-  const tabs = [['', 'All'], ['setup', 'Set up'], ['repair', 'Repair']].map(([mode, name]) => h('button', { type: 'button', 'aria-pressed': String(mode === only), onclick: () => { only = mode; tabs.forEach((t) => t.setAttribute('aria-pressed', String(t.textContent === name))); draw(); } }, name));
-  show(h('h1', {}, 'Library'), h('p', { className: 'dim' }, 'Everything people have set up or fixed, with what they learned.'),
-    h('form', { className: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); clearTimeout(wait); load(); } }, icon('search'), q), h('div', { className: 'tabs' }, tabs), list);
-  list.append(h('p', { className: 'dim' }, 'Loading…')); load();
+  /** Suggestions while typing come from the shelves that exist, so each one leads somewhere. */
+  const suggest = () => {
+    const t = q.value.trim().toLowerCase();
+    const names = new Map();
+    for (const g of t ? all ?? [] : []) for (const [kind, v] of [['Device', big(g.device)], ['Brand', g.brand], ['Category', g.category], ['Guide', g.item]]) if (v?.toLowerCase().includes(t)) names.set(v.toLowerCase(), [v, kind]);
+    hints.replaceChildren(...[...names.values()].slice(0, 6).map(([v, kind]) => h('button', { type: 'button', onclick: () => { q.value = v; clearTimeout(wait); load(); } }, icon('search'), h('span', {}, v), h('small', {}, kind))));
+    hints.hidden = !names.size;
+  };
+  let wait; q.oninput = () => { suggest(); clearTimeout(wait); wait = setTimeout(() => { const open = !hints.hidden; load(); hints.hidden = !open; }, 500); };
+  q.onkeydown = (e) => { if (e.key === 'Escape') hints.hidden = true; };
+  const ask = h('button', { type: 'button', className: 'key', 'aria-label': 'Search by voice', onclick: async () => {
+    if (once) return once.stop();
+    const at = visit, ear = { level: 0, set: (m, words) => { ask.dataset.mood = m; q.placeholder = m === 'speaking' ? '' : words; } };
+    try { q.value = (await hearOnce(ear)).replace(/[.?!]+$/, ''); await load(); const n = found.filter((g) => fits(g)).length; await speak(n ? `I found ${count(n, 'guide')}.` : 'Nobody has shared this one yet.'); } catch (e) { if (e && at === visit) { cards.replaceChildren(fail(e)); await speak(e.message).catch(() => {}); } }
+    ask.dataset.mood = 'off'; q.placeholder = 'Search the library';
+  } }, icon('mic'));
+  show(h('div', { className: 'finder' }, h('form', { className: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); clearTimeout(wait); q.blur(); load(); } }, q, ask, h('button', { className: 'go', 'aria-label': 'Search' }, icon('search'))), hints),
+    h('h1', { className: 'sr' }, 'Library'),
+    h('div', { className: 'library' }, wide, h('section', { 'aria-label': 'Guides' }, h('div', { className: 'tools' }, filterButton, total, sort), chips, cards)), sheet);
+  load(); if (shelf.q) api('library', { q: '' }).then((r) => { all = r.guides; }, () => {});
 }
 const stepList = (steps) => h('ol', { className: 'steps' }, steps.map((s) => h('li', {}, h('b', {}, s.title), h('p', {}, s.say),
   (s.photos ?? []).slice(-1).map((p) => h('figure', {}, sharedPhoto(p.file, `${p.label}, circled`), h('figcaption', {}, p.label))), (s.lessons ?? []).map(lesson))));
 const lesson = (l) => h('p', { className: 'lesson' }, h('b', {}, l.kind === 'mistake' ? 'Someone got stuck here. ' : 'Tip. '), l.text);
 async function guidePage(guideId) {
-  band(); show(h('p', { className: 'dim', role: 'status' }, 'Opening the guide…'));
+  const at = page(); show(h('p', { className: 'dim', role: 'status' }, 'Opening the guide…'));
   try {
     const { guide, jobs: done } = await api(`guide?id=${encodeURIComponent(guideId)}`);
+    if (at !== visit) return;
     band(guide.mode);
     const note = h('div', { 'aria-live': 'polite' });
     const use = h('button', { className: 'go wide', onclick: async () => {
       use.disabled = true; note.replaceChildren();
-      try { const what = { mode: guide.mode, item: guide.item }; const { jobId } = await api('start', { ...what, guideId }); waiting(jobId, true, what); } catch (e) { use.disabled = false; note.replaceChildren(fail(e)); }
+      try { const what = { mode: guide.mode, item: guide.item }; const { jobId } = await api('start', { ...what, guideId }); waiting(jobId, true, what); } catch (e) { use.disabled = false; note.replaceChildren(fail(e)); speak(e.message).catch(() => {}); }
     } }, 'Guide me through this');
     show(h('a', { className: 'back', href: '#library' }, 'Library'), h('h1', {}, guide.item), h('p', { className: 'dim' }, [guide.title, done && `done ${count(done, 'time')}`].filter(Boolean).join(' · ')), use, note, stepList(guide.steps));
-  } catch (e) { show(h('a', { className: 'back', href: '#library' }, 'Library'), fail(e)); }
+  } catch (e) { if (at === visit) show(h('a', { className: 'back', href: '#library' }, 'Library'), fail(e)); }
 }
 
 // ---------- starting a job ----------
-function intake({ mode, item: known = '', goal = '' }) {
-  band(mode);
+const YES = /^\W*(yes|yeah|yep|yup|correct|right|that'?s right|sure|ok|okay|please|go ahead|perfect|exactly|start)\b/i, NO = /^\W*(no|nope|new|make)\b/i;
+const agrees = (t) => YES.test(t) && t.split(/\s+/).length < 6; // “Yes, but it’s the bigger one” is more than a yes.
+/** What is it and what do you want? By voice, or with the form. */
+function intake({ mode, item: known = '', goal = '', say = '' }) {
+  page(mode);
   const item = h('input', { type: 'text', id: 'what', value: known, placeholder: 'Brand, product and model', autocomplete: 'off' });
   const problem = h('input', { type: 'text', id: 'problem', value: goal, placeholder: mode === 'repair' ? 'It won’t turn on' : 'Use it for the first time', autocomplete: 'off' });
   const manual = h('input', { type: 'file', id: 'manual', accept: 'application/pdf' });
-  const note = h('div', { 'aria-live': 'polite' });
-  const busy = async (button, words, fn) => {
-    const old = button.textContent; button.disabled = true; button.textContent = words; note.replaceChildren();
-    try { await fn(); } catch (e) { note.replaceChildren(fail(e)); } finally { button.disabled = false; button.textContent = old; }
-  };
-  const snap = h('button', { type: 'button', onclick: async () => {
-    const file = await takePhoto('Point at the label with the model number'); if (!file) return;
-    busy(snap, 'Reading…', async () => {
-      const r = await api('label', { photo: (await shrink(file)).base64 });
-      if (r.item) item.value = r.item;
-      note.replaceChildren(h('p', { className: 'lesson' }, r.readable ? `I read the model as ${r.model}. Check that it’s right.` : 'I couldn’t read the model number. Try a closer photo, or type it.'));
-    });
-  } }, 'Read the label with the camera');
-  const go = h('button', { type: 'submit', className: 'go wide' }, 'Start');
   const about = () => ({ mode, item: item.value.trim(), problem: problem.value.trim() });
   const begin = async (guideId) => {
-    const file = manual.files[0];
+    const at = visit, file = manual.files[0];
+    orb.set('thinking', 'Starting');
     const { jobId } = await api('start', { ...about(), guideId, manual: file && !guideId ? await base64(file) : undefined });
-    waiting(jobId, Boolean(guideId), about());
+    still(at); waiting(jobId, Boolean(guideId), about());
   };
-  show(h('form', { onsubmit: (e) => { e.preventDefault(); busy(go, 'Looking in the library…', async () => {
+  const choose = (guideId) => run(() => begin(guideId));
+  /** Looks for an expert first, then offers it aloud. */
+  const search = async () => {
     if (!item.value.trim()) throw new Error('Tell me what you have first.');
-    let guides = [], lost = null;
-    try { ({ guides } = await api('find', about())); } catch (err) { if (err.status === 401) throw err; lost = err; }
-    if (!guides.length && !lost) return begin(null);
-    const fresh = h('button', { type: 'button', className: 'wide', onclick: () => busy(fresh, 'Starting…', () => begin(null)) }, guides.length ? 'No, make me a new guide' : 'Start without the library');
-    note.replaceChildren(lost ? fail(`I couldn’t search the library. ${lost.message}`) : h('h2', {}, 'Is yours one of these?'),
-      h('div', { className: 'cards' }, guides.map((g) => card({ ...g, mode }, async (ev) => { const b = ev.currentTarget; b.disabled = true; try { await begin(g.guideId); } catch (err) { b.disabled = false; note.append(fail(err)); } }))), fresh);
+    orb.set('thinking', 'Looking in the library'); note.replaceChildren();
+    const at = visit; let guides = [], lost = null;
+    try { ({ guides } = await api('find', about())); } catch (e) { if (e.status === 401) throw e; lost = e; }
+    still(at);
+    if (!guides.length) { if (lost) console.warn(lost.message); return begin(null); }
+    note.replaceChildren(h('h2', {}, 'Is yours one of these?'), h('div', { className: 'cards' }, guides.map((g) => card({ ...g, mode }, () => choose(g.guideId)))),
+      h('button', { type: 'button', className: 'wide', onclick: () => choose(null) }, 'No, make me a new guide'));
     note.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }); } },
-    h('h1', {}, mode === 'repair' ? 'Let’s fix it' : 'Let’s set it up'),
+    const answer = await converse(orb, `Someone has already done this with ${guides[0].item}. Shall I use what they learned? Say yes, or say no for a new guide.`);
+    if (agrees(answer)) return begin(guides[0].guideId);
+    if (NO.test(answer)) return begin(null);
+    await understand(answer);
+  };
+  const understand = async (text) => {
+    const at = visit;
+    orb.set('thinking', 'Thinking'); note.replaceChildren(h('p', { className: 'heard' }, `“${text}”`));
+    const r = await api('ask', { text, before: { mode, item: item.value, goal: problem.value } }); still(at);
+    mode = r.mode; item.value = r.item; problem.value = r.goal; band(mode);
+    return talk(r.say);
+  };
+  const talk = async (line) => {
+    const answer = await converse(orb, line);
+    if (item.value.trim() && agrees(answer)) return search();
+    return understand(answer);
+  };
+  const first = say || (mode === 'repair' ? 'What is broken, and what’s wrong with it?' : 'What do you want to set up? Tell me the brand and model if you know them.');
+  const { orb, note, run, quiet } = talker(() => talk(item.value.trim() ? `${item.value.trim()}. ${problem.value.trim()}. Is that right?` : first));
+  const snap = h('button', { type: 'button', onclick: async () => {
+    quiet();
+    const at = visit, file = await takePhoto('Point at the label with the model number'); if (!file || at !== visit) return;
+    run(async () => {
+      orb.set('looking', 'Reading the label');
+      const r = await api('label', { photo: (await shrink(file)).base64 }); still(at);
+      if (r.item) item.value = r.item;
+      await talk(r.readable ? `I read it as ${r.item}. Is that right?` : 'I couldn’t read the model number. Tell me what it says, or try a closer photo.');
+    });
+  } }, 'Read the label with the camera');
+  show(h('form', { className: 'intake', onsubmit: (e) => { e.preventDefault(); run(search); } },
+    h('h1', {}, mode === 'repair' ? 'Let’s fix it' : 'Let’s set it up'), orb.view, note,
     h('label', { htmlFor: 'what' }, 'What you have'), item, snap,
     h('label', { htmlFor: 'problem' }, mode === 'repair' ? 'What’s wrong, or what you want to do' : 'What you want to do'), problem,
     h('details', {}, h('summary', {}, 'I have the manual as a PDF'), manual),
-    go, note));
+    h('button', { type: 'submit', className: 'go wide' }, 'Start')));
+  for (const box of [item, problem]) box.onfocus = quiet; // Typing takes over from talking.
+  run(() => talk(first));
 }
 async function waiting(jobId, expert, about) {
-  band(about.mode, about.item);
-  const orb = new Orb(() => {}); orb.set('thinking', expert ? 'Copying an expert that has done this before' : 'Starting a private Sprite for this job');
+  const at = page(about.mode, about.item);
+  const orb = new Orb(hush); orb.set('thinking', expert ? 'Copying an expert that has done this before' : 'Starting a private Sprite for this job');
   show(h('div', { className: 'home' }, h('h1', {}, 'Getting your copy ready'), orb.view));
+  const said = soundOn() && speak(expert ? 'Great. I’m getting your own copy of that expert.' : 'Great. I’m getting your own copy ready.').catch(() => {});
   for (;;) {
     await new Promise((r) => setTimeout(r, 1000));
-    let j; try { j = await api(`job?id=${jobId}`); } catch (e) { show(fail(e)); return; }
-    if (j.status === 'ready') { remember({ ...about, url: j.url }); return location.assign(j.url); }
-    if (j.status === 'failed') return show(h('h1', {}, 'That didn’t start'), fail(j.error), h('button', { onclick: () => home() }, 'Back'));
+    if (at !== visit) return;
+    let j; try { j = await api(`job?id=${jobId}`); } catch (e) { j = { status: 'failed', error: e.message }; }
+    if (at !== visit) return;
+    if (j.status === 'ready') { const job = { ...about, url: j.url }; remember(job); await said; if (at !== visit) return; location.hash = jobHash(job); return; }
+    if (j.status === 'failed') { show(h('h1', {}, 'That didn’t start'), fail(j.error), h('button', { onclick: () => home() }, 'Back')); return speak(`That didn’t start. ${j.error}`).catch(() => {}); }
+  }
+}
+/** The job runs on its own Sprite, but the person stays on this page, so the sound and the microphone stay allowed. */
+async function openJob(url) {
+  const j = jobs().find((x) => x.url.split('#')[0] === url); if (!j) return home();
+  const at = page(j.mode, j.item);
+  show(h('p', { className: 'dim', role: 'status' }, 'Opening your job…'));
+  here = { base: new URL(url, location.href).href, key: new URLSearchParams(new URL(j.url, location.href).hash.slice(1)).get('key') };
+  try { const s = await api('state'); if (at === visit) { S = s; startJob(); } } catch (e) {
+    if (at !== visit) return;
+    if (!e.status) return location.assign(j.url); // Made before jobs could open here, so it opens on its own page.
+    show(h('h1', {}, 'I can’t open this job'), fail(e), h('button', { onclick: route }, 'Try again'));
   }
 }
 
 // ---------- the job ----------
-let S, ears, orb, mood = 'off', photoView = null, last = null, playing = null, shareView = null;
-const MOODS = { off: 'Tap to start talking', listening: 'Listening', hearing: 'I hear you', thinking: 'Thinking', looking: 'Looking at your photo', speaking: 'Speaking. Tap to skip', paused: 'Paused. Tap to talk', camera: 'Camera is open' };
+let turns = 0;
+let S, ears = null, orb, mood = 'off', photoView = null, last = null, shareView = null;
+const MOODS = { off: 'Tap to talk', listening: 'Listening', hearing: 'I hear you', thinking: 'Thinking', looking: 'Looking at your photo', speaking: 'Speaking. Tap to skip', paused: 'Paused. Tap to talk', camera: 'Camera is open' };
 function setMood(m) {
   mood = m;
   orb?.set(m, MOODS[m]);
@@ -369,7 +563,7 @@ function setMood(m) {
 }
 function tapOrb() {
   if (mood === 'off') return startTalking();
-  if (mood === 'speaking') return playing?.stop();
+  if (mood === 'speaking') return hush();
   if (mood === 'paused') return setMood('listening');
   if (mood === 'listening' || mood === 'hearing') setMood('paused');
 }
@@ -379,7 +573,7 @@ function dockView() {
   dock.append(orb.view, h('div', { className: 'keys' },
     h('button', { type: 'button', className: 'key', onclick: () => $('#all').showModal() }, icon('list'), 'Steps'),
     h('button', { type: 'button', className: 'key shoot', id: 'shoot', onclick: () => photo() }, icon('camera'), 'Photo'),
-    h('button', { type: 'button', className: 'key', onclick: () => { playing?.stop(); setTimeout(() => say(S.phase === 'confirm' ? 'yes' : 'done'), playing ? 400 : 0); } }, icon('check'), 'Done')));
+    h('button', { type: 'button', className: 'key', onclick: () => say(S.phase === 'confirm' ? 'yes' : 'done') }, icon('check'), 'Done')));
   dock.hidden = false; setMood(mood);
 }
 /** Everything that isn't needed hands-free: the whole guide, typing and the sources. */
@@ -397,8 +591,8 @@ function sheet() {
 function jobView() {
   band(S.mode, S.item);
   if (S.phase === 'planning') {
-    if (S.error) return show(h('h1', {}, 'I couldn’t write the guide'), fail(S.error), h('button', { className: 'go', onclick: async () => { S = await api('retry', {}); S.error = null; jobView(); poll(); } }, 'Try again'));
-    if (!$('#reading')) { const o = new Orb(() => {}); o.set('thinking', 'This can take up to a minute'); show(h('div', { className: 'home', id: 'reading' }, h('h1', {}, 'Working out the steps'), o.view)); }
+    if (S.error) return show(h('h1', {}, 'I couldn’t write the guide'), fail(S.error), h('button', { className: 'go', onclick: async () => { S = await api('retry', {}); S.error = null; startJob(); } }, 'Try again'));
+    if (!$('#reading')) { const o = new Orb(hush); o.set('thinking', 'This can take up to a minute'); show(h('div', { className: 'home', id: 'reading' }, h('h1', {}, 'Working out the steps'), o.view)); }
     return;
   }
   if (S.phase === 'done') return doneView();
@@ -419,14 +613,11 @@ function jobView() {
 }
 const sources = () => S.plan.sources?.length ? h('p', { className: 'dim' }, 'Based on: ', S.plan.sources.map((s, i) => [i ? ', ' : '', /^https?:/.test(s.url) ? h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, s.title) : s.title]).flat()) : null;
 
+/** What the job said, aloud. Pausing keeps it quiet. */
 async function play(b64) {
   if (!b64 || mood === 'paused') return;
-  const ctx = await wakeAudio();
-  const buf = await ctx.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
   setMood('speaking');
-  await new Promise((done) => { playing = ctx.createBufferSource(); playing.buffer = buf; playing.connect(speaker); playing.onended = done; playing.start(); });
-  playing = null;
-  await new Promise((r) => setTimeout(r, 250)); // Let the room go quiet, so it doesn't hear itself.
+  await sound(b64, orb);
 }
 /** Photos sent in this visit, without marks, so another part can be circled on the same one later. */
 const sent = new Map();
@@ -440,21 +631,27 @@ async function markPhoto({ photoId, box, label }) {
 }
 /** Send something, show the answer, speak it, then listen again. */
 async function exchange(kind, fn) {
+  const turn = ++turns;
+  if (mood === 'speaking') { hush(); await new Promise((r) => setTimeout(r, 400)); }
   if (['thinking', 'looking', 'speaking'].includes(mood)) return;
-  const wasStep = S.step, wasOff = mood === 'off'; let wantsPhoto = false;
+  const at = visit, wasStep = S.step; let wantsPhoto = false;
   setMood(kind);
   try {
-    const r = await fn();
+    const r = await fn(); still(at);
     S = r.state; if (S.step !== wasStep || r.newGuide) photoView = null;
     if (r.photoId) await markPhoto(r);
     if (r.say) last = { heard: r.heard, say: r.say, error: r.voiceError && `I can’t speak right now. ${r.voiceError}` };
-    jobView(); if (r.photoId) main.querySelector('figure')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    still(at); jobView(); if (r.photoId) main.querySelector('figure')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     $('#live').textContent = r.audio ? '' : r.say ?? '';
-    if (r.audio && !wasOff) await play(r.audio);
+    await play(r.audio);
     wantsPhoto = r.askPhoto;
-  } catch (e) { last = { error: e.message }; jobView(); }
-  if (mood !== 'paused') setMood(wasOff ? 'off' : S.phase === 'done' ? 'paused' : 'listening');
-  if (wantsPhoto && mood === 'listening') photo();
+  } catch (e) {
+    if (at !== visit) return;
+    last = { error: e.message }; jobView();
+    try { setMood('speaking'); await speak(e.message, orb); } catch { return; }
+  }
+  if (mood !== 'paused') setMood(S.phase === 'done' ? 'paused' : ears?.node ? 'listening' : 'off');
+  if (wantsPhoto && mood !== 'paused' && turn === turns) photo();
 }
 const say = (text) => exchange('thinking', () => api('turn', { text }));
 
@@ -466,27 +663,26 @@ async function clip(c) {
   }
   setMood('listening'); exchange('thinking', () => api('turn', c, 'audio/wav'));
 }
-async function startTalking() {
-  setMood('thinking');
-  // Asking for both at once means the camera can open later without another question.
-  await navigator.mediaDevices?.getUserMedia({ audio: true, video: { facingMode: { ideal: 'environment' } } }).then((s) => s.getTracks().forEach((t) => t.stop()), () => {});
-  try {
-    ears = new Ears({ onLevel: (v) => { orb.level = v; }, onStart: () => mood === 'listening' && setMood('hearing'), onClip: (c) => (c ? clip(c) : mood === 'hearing' && setMood('listening')) });
-    ears.mute(true);
-    await ears.open();
-  } catch (e) { ears?.close(); ears = null; last = { error: `I can’t use the microphone (${e.message}). You can still type and send photos.` }; }
+/** Speaks first. The microphone question can wait on the screen meanwhile. */
+function startTalking() {
+  const at = visit;
+  const mine = ears = new Ears({ onLevel: (v) => { orb.level = v; }, onStart: () => mood === 'listening' && setMood('hearing'), onClip: (c) => (c ? clip(c) : mood === 'hearing' && setMood('listening')) });
+  ears.mute(true);
+  ears.open().then(() => { if (at !== visit) mine.close(); else if (mood === 'off') setMood('listening'); }, () => {
+    mine.close(); if (at !== visit) return;
+    ears = null; last = { ...last, error: 'I can’t use the microphone, so I can’t hear you. You can still type, send photos and use the buttons.' }; jobView();
+  });
   navigator.wakeLock?.request('screen').catch(() => {});
-  mood = 'listening';
   exchange('thinking', () => api('hello', {}));
 }
 async function photo() {
   if (shutter || ['thinking', 'looking'].includes(mood)) return;
-  if (mood === 'speaking') { playing?.stop(); await new Promise((r) => setTimeout(r, 400)); }
-  const before = mood === 'off' ? 'off' : 'listening';
-  if (before !== 'off') setMood('camera');
-  const file = await takePhoto(ears ? 'Tap the button, or say “take it”' : '');
-  if (before !== 'off') await wakeAudio();
-  setMood(before);
+  if (mood === 'speaking') { hush(); await new Promise((r) => setTimeout(r, 400)); }
+  const at = visit, hears = Boolean(ears?.node);
+  setMood('camera');
+  const file = await takePhoto(hears ? 'Tap the button, or say “take it”' : '');
+  if (at !== visit) return;
+  setMood(hears ? 'listening' : 'off');
   if (!file) return;
   exchange('looking', async () => {
     const { canvas, base64: b } = await shrink(file);
@@ -497,6 +693,7 @@ async function photo() {
 }
 
 async function doneView() {
+  const at = visit;
   dock.hidden = true; ears?.close(); ears = null; $('#all')?.remove();
   if (S.shared) return show(h('h1', {}, 'Shared. Thank you.'), h('p', {}, 'The next person with this item starts from what you learned.'), h('div', { className: 'stack' }, h('a', { className: 'btn go', href: `${homeUrl}#library` }, 'See it in the library'), h('a', { className: 'btn', href: S.shared.folder, target: '_blank', rel: 'noopener noreferrer' }, 'See the files in Box')));
   if (shareView) return show(shareView);
@@ -515,30 +712,53 @@ async function doneView() {
     const manual = S.hasManual && h('input', { type: 'checkbox', id: 'share-manual' });
     const note = h('div', { 'aria-live': 'polite' });
     const button = h('button', { className: 'go wide', onclick: async () => {
-      button.disabled = true; button.textContent = 'Sharing…'; note.replaceChildren();
-      try { const r = await api('share', { manual: Boolean(manual?.checked), photos: picks.filter((p) => p.tick.checked).map((p) => ({ id: p.id, marked: p.canvas.toDataURL('image/jpeg', 0.88).split(',')[1] })) }); S.shared = r.shared; doneView(); } catch (e) { note.replaceChildren(fail(e)); button.disabled = false; button.textContent = 'Share this guide'; }
+      button.disabled = true; button.textContent = 'Sharing…'; note.replaceChildren(); speak('Sharing it now.').catch(() => {});
+      try { const r = await api('share', { manual: Boolean(manual?.checked), photos: picks.filter((p) => p.tick.checked).map((p) => ({ id: p.id, marked: p.canvas.toDataURL('image/jpeg', 0.88).split(',')[1] })) }); if (at !== visit) return; S.shared = r.shared; doneView(); speak('Shared. Thank you. The next person with this starts from what you learned.').catch(() => {}); } catch (e) { if (at !== visit) return; note.replaceChildren(fail(e)); speak(e.message).catch(() => {}); button.disabled = false; button.textContent = 'Share this guide'; }
     } }, 'Share this guide');
+    if (at !== visit) return;
     shareView = h('div', {}, start, h('p', {}, 'Share it so the next person starts with what you learned? This text is shared, plus anything you tick. Our conversation never is.'), h('pre', { tabIndex: 0 }, markdown),
       picks.length > 0 && [h('h2', {}, 'Photos to include'), h('div', { className: 'pick' }, picks.map((p) => p.view))],
       manual && h('p', { className: 'pick-one' }, h('label', {}, manual, ' Save the manual to Box too')), h('div', { style: 'height:18px' }), button, note, h('p', { className: 'dim', style: 'margin-top:14px' }, 'Not now? Just close this page. Your copy stays private.'));
     show(shareView);
-  } catch (e) { show(start, fail(e)); }
+  } catch (e) { if (at === visit) show(start, fail(e)); }
 }
-async function poll() { while (S.phase === 'planning' && !S.error) { await new Promise((r) => setTimeout(r, 1500)); try { S = await api('state'); } catch { continue; } } jobView(); }
+const READING = 'I’m working out the steps. This can take up to a minute.', STILL_READING = 'Still reading. I’m checking the details so we get it right.';
+/** Opens a job, or comes back to it. With the sound on it starts talking by itself. Otherwise the first tap starts it. */
+async function startJob() {
+  const at = visit;
+  jobView();
+  if (S.phase === 'done') return;
+  if (S.phase === 'planning' && !S.error) {
+    if (soundOn()) speak(READING).catch(() => {});
+    for (let i = 1; S.phase === 'planning' && !S.error; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (at !== visit) return;
+      if (i === 16 && soundOn()) speak(STILL_READING).catch(() => {});
+      const s = await api('state').catch(() => null); if (at !== visit) return; if (s) S = s;
+    }
+    jobView();
+  }
+  if (S.error) return soundOn() && speak(`I couldn’t write the guide. ${S.error}`).catch(() => {});
+  while (playing) { await new Promise((r) => setTimeout(r, 100)); if (at !== visit) return; }
+  if (soundOn()) startTalking(); else orb.set('off', 'Tap to start. I’ll talk you through it', 'Start');
+}
 
 function route() {
-  once?.stop(); shutter?.close(); scrollTo(0, 0);
+  here = front;
   const at = new URLSearchParams(location.hash.slice(1));
-  if (at.has('guide')) guidePage(at.get('guide')); else if (at.has('library')) libraryPage(); else home();
+  if (at.has('job')) openJob(at.get('job')); else if (at.has('guide')) guidePage(at.get('guide')); else if (at.has('library')) libraryPage(); else home();
 }
 async function boot() {
   try {
     S = await api('state');
     $('#to-library').hidden = S.role === 'expert';
-    if (S.role === 'main') { addEventListener('hashchange', route); return route(); }
+    if (S.role === 'main') {
+      addEventListener('hashchange', route);
+      $('#brand').onclick = () => { if (!location.hash) home(); };
+      return route();
+    }
     if (S.role === 'expert') { band(S.guide.mode); $('#brand').removeAttribute('href'); return show(h('h1', {}, S.guide.item), h('p', { className: 'dim' }, S.guide.title), stepList(S.guide.steps)); }
-    homeUrl = S.home; jobView(); if (S.phase === 'planning') poll();
-  } catch (e) { if (e.status === 401) askCode(Boolean(key)); else show(h('h1', {}, 'Easyfix isn’t answering'), fail(e), h('button', { onclick: boot }, 'Try again')); }
+    homeUrl = S.home; startJob();
+  } catch (e) { if (e.status === 401) askCode(Boolean(front.key)); else show(h('h1', {}, 'Easyfix isn’t answering'), fail(e), h('button', { onclick: boot }, 'Try again')); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && audio && audio.state !== 'running') audio.resume().catch(() => {}); });
 boot();
