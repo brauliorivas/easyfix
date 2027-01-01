@@ -63,7 +63,7 @@ export class SpritesDriver {
   }
 
   async create(name, files) {
-    await this.#call('POST', '/sprites', { name, wait_for_capacity: true, url_settings: { auth: 'public' } }, { ok: [409] }); // 409: a retry after the Sprite was already made.
+    await this.#call('POST', '/sprites', { name, url_settings: { auth: 'public' } }, { ok: [409] }); // 409: a retry after the Sprite was already made.
     return this.#install(name, files);
   }
   async fork(source, checkpoint, name, files) {

@@ -57,9 +57,11 @@ const common = {
 
 // ---------- main ----------
 function mainRoutes() {
-  const guides = readJson(at('guides.json'), {}), jobs = readJson(at('jobs.json'), {});
-  const save = () => { writeJson(at('guides.json'), guides); writeJson(at('jobs.json'), jobs); };
   const driver = SPRITES_TOKEN ? new SpritesDriver({ token: SPRITES_TOKEN, bundle: SELF }) : new LocalDriver({ root: at('local'), bundle: SELF });
+  // Experts kept inside this Sprite can't be forked as Sprites, so each way of running has its own list.
+  const lists = { guides: `guides-${driver.kind}.json`, jobs: `jobs-${driver.kind}.json` };
+  const guides = readJson(at(lists.guides), {}), jobs = readJson(at(lists.jobs), {});
+  const save = () => { writeJson(at(lists.guides), guides); writeJson(at(lists.jobs), jobs); };
   for (const j of Object.values(jobs)) if (j.status === 'starting') Object.assign(j, { status: 'failed', error: 'The app restarted while this was starting. Please try again.' });
   let publishing = Promise.resolve();
 

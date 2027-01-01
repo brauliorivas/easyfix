@@ -34,9 +34,15 @@ You need connectors for Claude, Deepgram, Box and Pinecone that allow Sprites wh
 git clone https://github.com/brauliorivas/fixit easyfix-src && easyfix-src/scripts/install.sh
 ```
 
-This tests every connector, starts the app and shows where your access code is. Then make the Sprite's URL public. The page needs HTTPS for the microphone, and the access code protects your credit.
+This tests every connector and starts the app. Until you go live, only people signed in to your Fly.io organization can open it. The access code protects your credit.
 
-To give each job its own Sprite, create a Sprites token (tokens limited to certain names can't control Sprites 2, so it needs full access), set it as `EASYFIX_SPRITES_TOKEN` in `~/easyfix/data/.env`, and run the install script again. Fly.io's connectors can't wrap its own Sprites API, so this is the one secret the main Sprite holds. The other Sprites never get it.
+To give each job its own Sprite, create a token at `https://fly.io/dashboard/<your org>/sprites/tokens`, then run this inside the main Sprite:
+
+```bash
+easyfix-src/scripts/go-live.sh
+```
+
+It asks for the token, makes the page public and shows your link and access code. Fly.io's connectors can't wrap its own Sprites API, so this is the one secret the main Sprite holds. The other Sprites never get it.
 
 Everything it saves stays apart from your other data: one `easyfix` folder in Box and one `easyfix` index in Pinecone.
 
