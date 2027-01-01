@@ -58,7 +58,7 @@ export class Gateway {
   }
 
   async speak(text) {
-    const r = await this.request('deepgram', 'POST', '/v1/speak?model=${VOICE}&encoding=mp3', { body: { text: text.slice(0, 1900) } });
+    const r = await this.request('deepgram', 'POST', `/v1/speak?model=${VOICE}&encoding=mp3`, { body: { text: text.slice(0, 1900) } });
     return Buffer.from(await r.arrayBuffer());
   }
 }
