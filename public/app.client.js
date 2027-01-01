@@ -372,7 +372,7 @@ const FILTERS = [
   ['Includes', (g) => [g.cover && 'Photos', g.lessons > 0 && 'Tips from others']],
 ];
 const SORTS = { best: 'Best match', used: 'Most used', new: 'Newest', short: 'Fewest steps' };
-const ORDER = { best: () => 0, used: (a, b) => b.jobs - a.jobs, new: (a, b) => String(b.at).localeCompare(String(a.at)), short: (a, b) => a.steps - b.steps };
+const ORDER = { best: () => 0, used: (a, b) => b.jobs - a.jobs, new: (a, b) => (b.at ?? '').localeCompare(a.at ?? ''), short: (a, b) => a.steps - b.steps };
 // Kept while the page is open, so coming back from a guide shows the same results.
 const shelf = { q: '', sort: 'best', picked: new Map() };
 const fits = (g, except) => FILTERS.every(([name, of]) => name === except || !shelf.picked.get(name)?.size || of(g).some((v) => shelf.picked.get(name).has(v)));
