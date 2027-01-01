@@ -232,6 +232,13 @@ async function takePhoto(hint = '', byItself = false) {
     document.body.append(box); box.showModal(); video.play().catch(() => {});
   });
 }
+/** Spoken words while the camera is open. */
+function cameraWords(text) {
+  const heard = (text ?? '').replaceAll('’', "'");
+  if (/\b(wait|not yet|hold on|one (second|moment|minute))\b/i.test(heard)) return;
+  if (/\b(can't|cannot|can not|sorry|no|skip|don't|without|close|cancel|stop|never ?mind|continue|move on)\b/i.test(heard)) shutter?.close();
+  else if (/\b(take|now|photo|picture|ready|shoot|go|okay|ok|this|here|look|see|check|done|yes)\b/i.test(heard)) shutter?.shoot();
+}
 /** Shrink to a size Claude doesn't resize again, so its pixel positions fit this exact image. */
 async function shrink(file) {
   const img = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => { throw new Error("That photo can't be read. Try taking it again."); });
@@ -470,10 +477,13 @@ async function guidePage(guideId) {
 // ---------- starting a job ----------
 const YES = /^\W*(yes|yeah|yep|yup|correct|right|that'?s right|sure|ok|okay|please|go ahead|perfect|exactly|start)\b/i, NO = /^\W*(no|nope|new|make)\b/i;
 const agrees = (t) => YES.test(t) && t.split(/\s+/).length < 6; // “Yes, but it’s the bigger one” is more than a yes.
+const UNSURE = /\b(don['’]?t|do not) (know|remember|see|have)|no (idea|clue)|not sure|dunno|photo|picture|camera|show you|you (see|look)|look at|^\W*no\W*$/i;
+const WHICH_BRAND = 'What brand and model is it? If you don’t know, I can look at a photo.', WHICH_MODEL = 'Which model is it? If you don’t know, I can look at a photo.';
+const SHOW_IT = 'No problem. Show me the product, its label or its box.';
 /** What is it and what do you want? By voice, or with the form. */
-function intake({ mode, item: known = '', goal = '', say = '' }) {
+function intake({ mode, item: named = '', goal = '', known = 'nothing', say = '' }) {
   page(mode);
-  const item = h('input', { type: 'text', id: 'what', value: known, placeholder: 'Brand, product and model', autocomplete: 'off' });
+  const item = h('input', { type: 'text', id: 'what', value: named, placeholder: 'Brand, product and model', autocomplete: 'off' });
   const problem = h('input', { type: 'text', id: 'problem', value: goal, placeholder: mode === 'repair' ? 'It won’t turn on' : 'Use it for the first time', autocomplete: 'off' });
   const manual = h('input', { type: 'file', id: 'manual', accept: 'application/pdf' });
   const about = () => ({ mode, item: item.value.trim(), problem: problem.value.trim() });
@@ -492,10 +502,10 @@ function intake({ mode, item: known = '', goal = '', say = '' }) {
     try { ({ guides } = await api('find', about())); } catch (e) { if (e.status === 401) throw e; lost = e; }
     still(at);
     if (!guides.length) { if (lost) console.warn(lost.message); return begin(null); }
-    note.replaceChildren(h('h2', {}, 'Is yours one of these?'), h('div', { className: 'cards' }, guides.map((g) => card({ ...g, mode }, () => choose(g.guideId)))),
+    note.replaceChildren(h('h2', {}, 'Is yours one of these?'), h('div', { className: 'cards' }, guides.map((g) => card(g, () => choose(g.guideId)))),
       h('button', { type: 'button', className: 'wide', onclick: () => choose(null) }, 'No, make me a new guide'));
     note.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    const answer = await converse(orb, `Someone has already done this with ${guides[0].item}. Shall I use what they learned? Say yes, or say no for a new guide.`);
+    const answer = await converse(orb, `Someone has already shared a guide for ${guides[0].item}: ${guides[0].title}. Shall I use what they learned? Say yes, or say no for a new guide.`);
     if (agrees(answer)) return begin(guides[0].guideId);
     if (NO.test(answer)) return begin(null);
     await understand(answer);
@@ -505,25 +515,50 @@ function intake({ mode, item: known = '', goal = '', say = '' }) {
     orb.set('thinking', 'Thinking'); note.replaceChildren(h('p', { className: 'heard' }, `“${text}”`));
     const r = await api('ask', { text, before: { mode, item: item.value, goal: problem.value } }); still(at);
     mode = r.mode; item.value = r.item; problem.value = r.goal; band(mode);
-    return talk(r.say);
+    return settle(r);
   };
   const talk = async (line) => {
     const answer = await converse(orb, line);
     if (item.value.trim() && agrees(answer)) return search();
+    if (!seen && /\b(photo|picture|camera|show you)\b/i.test(answer)) return identify(answer);
+    // Names are easy to mishear, so after two wrong tries it asks to see it.
+    if (++wrong === 2 && !seen) return identify(answer);
     return understand(answer);
   };
-  const first = say || (mode === 'repair' ? 'What is broken, and what’s wrong with it?' : 'What do you want to set up? Tell me the brand and model if you know them.');
+  let asked = false, seen = false, wrong = 0;
+  /** Makes sure the brand and model are known, or that it asked once. Then it says back what it understood. */
+  const settle = async (r) => {
+    if (r.known === 'model' || asked) return talk(r.say);
+    asked = true;
+    const answer = await converse(orb, r.known === 'brand' ? WHICH_MODEL : WHICH_BRAND);
+    return UNSURE.test(answer) ? identify(answer) : understand(answer);
+  };
+  /** Works out the item from a photo of it, its label or its box. Without one, it goes on with what it was told. */
+  const identify = async (heard = '') => {
+    asked = seen = true;
+    const at = visit; let open = true;
+    const listening = speak(SHOW_IT, orb).then(async () => {
+      while (open) { const text = await hearOnce(orb).catch((e) => { if (e) throw e; return ''; }); still(at); if (open) cameraWords(text); }
+    }).catch(() => {});
+    const file = await takePhoto('The product, its label or its box. Say “take it”, or “I can’t”', true);
+    open = false; hush(); once?.stop(); await listening; still(at);
+    if (!file) return understand(`${heard} I can’t send a photo, so go on with what you know.`.trim());
+    return read(file);
+  };
+  const read = async (file) => {
+    const at = visit;
+    orb.set('looking', 'Looking at your photo');
+    const r = await api('label', { photo: (await shrink(file)).base64, item: item.value, goal: problem.value }); still(at);
+    if (r.found && r.item) { item.value = r.item; return talk(`It looks like this is ${r.item}. Is that right?`); }
+    return item.value.trim() ? talk(`I can’t tell from that photo, but that’s fine. We’ll go on with ${item.value.trim()}. Is that right?`) : talk('I can’t tell from that photo. What is it?');
+  };
+  const first = say || (mode === 'repair' ? 'What is broken, and what’s wrong with it?' : 'What do you want to set up?');
   const { orb, note, run, quiet } = talker(() => talk(item.value.trim() ? `${item.value.trim()}. ${problem.value.trim()}. Is that right?` : first));
   const snap = h('button', { type: 'button', onclick: async () => {
     quiet();
-    const at = visit, file = await takePhoto('Point at the label with the model number'); if (!file || at !== visit) return;
-    run(async () => {
-      orb.set('looking', 'Reading the label');
-      const r = await api('label', { photo: (await shrink(file)).base64 }); still(at);
-      if (r.item) item.value = r.item;
-      await talk(r.readable ? `I read it as ${r.item}. Is that right?` : 'I couldn’t read the model number. Tell me what it says, or try a closer photo.');
-    });
-  } }, 'Read the label with the camera');
+    const at = visit, file = await takePhoto('The product, its label or its box'); if (!file || at !== visit) return;
+    seen = asked = true; run(() => read(file));
+  } }, 'Find it with a photo');
   show(h('form', { className: 'intake', onsubmit: (e) => { e.preventDefault(); run(search); } },
     h('h1', {}, mode === 'repair' ? 'Let’s fix it' : 'Let’s set it up'), orb.view, note,
     h('label', { htmlFor: 'what' }, 'What you have'), item, snap,
@@ -531,7 +566,7 @@ function intake({ mode, item: known = '', goal = '', say = '' }) {
     h('details', {}, h('summary', {}, 'I have the manual as a PDF'), manual),
     h('button', { type: 'submit', className: 'go wide' }, 'Start')));
   for (const box of [item, problem]) box.onfocus = quiet; // Typing takes over from talking.
-  run(() => talk(first));
+  run(() => (say ? settle({ known, say }) : talk(first)));
 }
 async function waiting(jobId, expert, about) {
   const at = page(about.mode, about.item);
@@ -666,10 +701,7 @@ const say = (text) => exchange('thinking', () => api('turn', { text }));
 async function clip(c) {
   if (mood === 'camera') { // Hands-free shutter. These words are only for the camera, so they don't go to the guide.
     const { text } = await api('listen', c, 'audio/wav').catch(() => ({}));
-    const heard = (text ?? '').replaceAll('’', "'");
-    if (/\b(wait|not yet|hold on|one (second|moment|minute))\b/i.test(heard)) return;
-    if (/\b(can't|cannot|can not|sorry|no|skip|don't|without|close|cancel|stop|never ?mind|continue|move on)\b/i.test(heard)) shutter?.close();
-    else if (/\b(take|now|photo|picture|ready|shoot|go|okay|ok|this|here|look|see|check|done|yes)\b/i.test(heard)) shutter?.shoot();
+    cameraWords(text);
     return;
   }
   setMood('listening'); exchange('thinking', () => api('turn', c, 'audio/wav'));

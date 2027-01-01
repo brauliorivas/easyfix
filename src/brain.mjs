@@ -35,8 +35,8 @@ const CHECK = obj({
   lesson: LESSON,
 });
 const TRIAGE = obj({ simple: bool });
-const ASK = obj({ mode: { type: 'string', enum: ['setup', 'repair'] }, item: str, goal: str, say: str });
-const LABEL = obj({ readable: bool, item: str, model: str });
+const ASK = obj({ mode: { type: 'string', enum: ['setup', 'repair'] }, item: str, goal: str, known: { type: 'string', enum: ['model', 'brand', 'kind', 'nothing'] }, say: str });
+const LABEL = obj({ found: bool, item: str });
 
 const VOICE = `You are Easyfix, a friendly voice companion who helps one person set up, fix or use something while their hands are busy.
 Your words are read aloud: one to three short, plain sentences, with no lists, symbols or markdown.
@@ -111,6 +111,8 @@ Note the steps in order, the names of the parts, every safety warning that matte
     return this.#json('ask', ASK, `${before ? `So far you understood: ${JSON.stringify(before)}. Keep what still holds and change what they correct or add.\n` : ''}The person said: ${JSON.stringify(text)}
 mode: setup for installing, assembling, connecting or learning to use something. repair for fixing, replacing a part, changing batteries or cleaning a fault.
 item: the thing itself, with brand and model if they said it. goal: what they want to do, as a short phrase. Keep their words and don't add facts. Use an empty string for what they haven't said.
+It came from speech recognition, so if a brand or product name looks misheard and you recognize the real one, write the real one.
+known: model if the brand and the model or product name are known, brand if only the brand is, kind if only the kind of thing is, nothing if not even that.
 say: one short spoken sentence. If you know the item, say back what you'll do together and ask if that's right. If you don't, ask what it is.`);
   }
 
@@ -209,10 +211,13 @@ lesson: only for a mistake that others could make too, in one sentence. Otherwis
     return { ...r, box: r.result === 'fix' ? cleanBox(r.box, image) : null };
   }
 
-  async label(image) {
+  /** Works out what something is from a photo of it, its label or its box. */
+  async label(image, { item = '', goal = '' } = {}) {
     return this.#json('label', LABEL, [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.data.toString('base64') } },
-      { type: 'text', text: 'Read this product label. item: brand, kind of product and model number, as a short phrase. model: the model number exactly as printed. If you can\'t read the model number, set readable false and model to an empty string. Don\'t guess characters.' },
+      { type: 'text', text: `Work out which product this is, from the product itself, its label or its box.${item || goal ? ` They said: ${JSON.stringify({ item, goal })}.` : ''}
+item: brand, model and kind of product, as a short phrase, such as "TCL Sweeva 2000M robot vacuum". Copy names and numbers exactly as printed. Leave out what you can't read or don't recognize, and never guess a model.
+found: true if the photo tells you at least the brand or the kind of product.` },
     ], { model: VISION_MODEL });
   }
 }

@@ -152,12 +152,12 @@ function mainRoutes() {
       'GET /api/guide': async (_b, req) => { const k = new URL(req.url, 'http://x').searchParams.get('id'); return { guideId: k, jobs: guides[k]?.jobs, guide: await guideOf(k) }; },
       'GET /api/shared-photo': sharedPhoto('library'),
       'GET /api/check': async () => ({ driver: driver.kind, connectors: Object.keys(await gateway.connectors(true)) }),
-      'POST /api/label': async (b) => brain.label(jpeg(json(b).photo)),
+      'POST /api/label': async (b) => { const { photo, item, goal } = json(b); return brain.label(jpeg(photo), { item, goal }); },
       'POST /api/find': async (b) => {
         const { item, problem = '', mode } = json(b);
         if (!Object.keys(guides).length) return { guides: [] };
-        const hits = await library.find(`${mode === 'repair' ? 'Repair' : 'Set up'} ${item} ${problem}`, mode);
-        return { guides: hits.filter((h) => guides[h.guide_id]).map((h) => ({ guideId: h.guide_id, item: h.item, title: h.title, lessons: h.lessons, jobs: h.jobs })) };
+        const hits = await library.find(`${mode === 'repair' ? 'Repair' : 'Set up'} ${item} ${problem}`, null);
+        return { guides: hits.filter((h) => guides[h.guide_id]).map((h) => ({ guideId: h.guide_id, mode: h.mode, item: h.item, title: h.title, lessons: h.lessons, jobs: h.jobs })) };
       },
       'POST /api/start': async (b, req) => {
         const r = json(b);

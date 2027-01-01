@@ -36,7 +36,7 @@ export class Library {
 
   /** Experts that may fit what the person described, in one mode or in both. */
   find(text, mode, top = 3) {
-    return this.#search(text, { kind: { $eq: 'guide' }, ...(mode ? { mode: { $eq: mode } } : {}) }, top, ['guide_id', 'item', 'title', 'lessons', 'jobs']);
+    return this.#search(text, { kind: { $eq: 'guide' }, ...(mode ? { mode: { $eq: mode } } : {}) }, top, ['guide_id', 'mode', 'item', 'title', 'lessons', 'jobs']);
   }
   /** Steps and lessons from any guide on the same item that fit what was just said. */
   async related(text, guideId) {
