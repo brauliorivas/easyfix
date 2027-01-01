@@ -141,7 +141,7 @@ function mainRoutes() {
       'POST /api/ask': async (b) => { const { text, before } = json(b); return brain.ask(String(text ?? '').slice(0, 1000), before); },
       'POST /api/library': async (b) => {
         const q = String(json(b).q ?? '').trim().slice(0, 300), all = Object.entries(guides).sort(([, x], [, y]) => String(y.at ?? '').localeCompare(String(x.at ?? '')));
-        if (!q) return { guides: await Promise.all(all.slice(0, 200).map(card)) };
+        if (!q || !all.length) return { guides: await Promise.all(all.slice(0, 200).map(card)) };
         const words = q.toLowerCase().split(/\s+/);
         const named = all.filter(([, g]) => words.every((w) => `${g.item} ${g.title} ${g.brand} ${g.device} ${g.category}`.toLowerCase().includes(w))).map(([k]) => k);
         // Pinecone also finds guides that mean the same in other words.
@@ -155,6 +155,7 @@ function mainRoutes() {
       'POST /api/label': async (b) => brain.label(jpeg(json(b).photo)),
       'POST /api/find': async (b) => {
         const { item, problem = '', mode } = json(b);
+        if (!Object.keys(guides).length) return { guides: [] };
         const hits = await library.find(`${mode === 'repair' ? 'Repair' : 'Set up'} ${item} ${problem}`, mode);
         return { guides: hits.filter((h) => guides[h.guide_id]).map((h) => ({ guideId: h.guide_id, item: h.item, title: h.title, lessons: h.lessons, jobs: h.jobs })) };
       },
