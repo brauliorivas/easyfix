@@ -26,7 +26,7 @@ export class Library {
 
   async #search(text, filter, top_k, fields) {
     const r = await this.gw.request('pinecone', 'POST', `/indexes/${INDEX}/records/namespaces/${this.ns}/search`, {
-      headers: PINE, ok: [404], body: { query: { inputs: { text }, top_k, filter }, fields },
+      headers: PINE, ok: [404], timeout: 4000, body: { query: { inputs: { text }, top_k, filter }, fields },
     });
     if (r.status === 404) return []; // Nothing has been shared yet.
     return ((await r.json()).result?.hits ?? [])

@@ -113,7 +113,7 @@ export async function hear(job, text, think) {
 export function seen(job, r, again = false) {
   learn(job, r.lesson);
   let say = r.say;
-  if (r.step_done) say += " When you're happy with it, say done.";
+  if (r.step_done && !again) say += " When you're happy with it, say done.";
   if (!again) job.log.push({ who: 'person', text: '[sent a photo]' });
   job.log.push({ who: 'easyfix', text: say });
   return say;

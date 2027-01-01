@@ -220,7 +220,7 @@ function machineRoutes() {
   const look = async (photo, lookFor) => {
     const image = jpeg(fs.readFileSync(at(`photos/${photo.id}.jpg`)).toString('base64'));
     const r = await brain.photo(job, image, lookFor);
-    Object.assign(photo, { box: r.box, label: r.label, step: job.step });
+    Object.assign(photo, { box: r.box, label: r.box ? r.label : '', step: job.step });
     return { say: flow.seen(job, r, Boolean(lookFor)), extra: { photoId: photo.id, box: r.box, label: r.label } };
   };
   const turn = (text, extra = {}) => oneAtATime(async () => {
