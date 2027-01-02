@@ -171,7 +171,7 @@ export function greeting(job) {
   if (job.phase === 'confirm') return `Welcome back. ${job.plan.steps[job.step].check} Say yes or no.`;
   if (job.phase !== 'guiding') return null;
   if (job.log.length) return `Welcome back. ${stepSpeech(job, { again: true })}`;
-  return `${job.guideId ? "Someone has done this before, so I'll share what they learned." : `Let's do it: ${job.plan.title}.`} ${stepSpeech(job)}`;
+  return `${job.guideId ? "Someone has done this before, so I'll share what they learned." : `Let's do it: ${job.plan.title}.${job.plan.based_on ? ` I'm going by the guide for the ${job.plan.based_on}, which is very similar, so yours may look a little different.` : ''}`} ${stepSpeech(job)}`;
 }
 
 export function seen(job, r, again = false) {

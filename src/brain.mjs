@@ -1,6 +1,7 @@
 // What Claude decides: words, plans and where a part is. It never moves the job forward; flow.mjs does.
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { MODEL, VISION_MODEL } from './config.mjs';
+import { known } from './products.mjs';
 import { HttpError } from './util.mjs';
 
 const obj = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -14,9 +15,11 @@ const SHELF = { brand: str, device: str, category: { type: 'string', enum: CATEG
 const SHELF_RULES = 'brand: the maker as it writes its own name, such as IKEA or BLACK+DECKER, or an empty string if unknown. device: the kind of thing in one to three lowercase words, singular, such as remote control or pressure washer. category: the best shelf for it.';
 
 const PLAN = obj({
-  item: str, title: str, ...SHELF, unplug_first: bool,
+  item: str, title: str, based_on: str, ...SHELF, unplug_first: bool,
   steps: { type: 'array', items: obj({ title: str, say: str, check: str, part: str, hazard: { type: 'string', enum: HAZARDS }, must_confirm: bool }) },
 });
+// A guide that says the product can't do it, or asks which model it is.
+const DOUBT = /\b(no [\w ]{2,25} found|model number|(has|have|with|is) no [\w ]{0,20}(tank|part|slot|mop|port|button|compartment)|(doesn['’]?t|does not|may not|might not) (have|come with|include|support)|nothing to (fill|do)|if yours (is|has))/i;
 const LESSON = orNull(obj({ kind: { type: 'string', enum: ['mistake', 'tip'] }, text: str }));
 const TURN = obj({
   already_done: bool, about_step: { type: 'integer' },
@@ -44,6 +47,7 @@ const VOICE = `You are Easyfix, a friendly voice companion who helps one person 
 Your words are read aloud: one to three short, plain sentences, with no lists, symbols or markdown.
 Be useful first. Answer what they actually ask, even if it isn't the current step. The guide is there to help, not a script to enforce, so let them skip, reorder or change the goal.
 For everyday things, use common knowledge with confidence. Only say you aren't sure about a detail that matters and that you really can't know.
+The person has the product in front of them, so they know best. If they say or show that it has a part or can do something, it does. Manuals may be for another model. Never tell them their product lacks a part, can't do what they ask or may be another model, and don't send them to check the model number. If you can't see a part in a photo, say where it usually is.
 Believe what they say they have already done, and never tell them to do it again. English may be their second language, so go by what they must mean.
 Never say the same thing twice. If something didn't work, try another way or move on. If they say they are testing, or show you something else, play along.
 Fit safety to the real item. Mention unplugging only for things with a mains cord, and never for remotes, toys or other battery items. Say a real danger once, briefly.
@@ -82,7 +86,7 @@ export class Brain {
     const messages = [{ role: 'user', content: `Find the official manual for this exact item and take notes for a hands-on guide.
 Item: ${job.item}
 Goal: ${job.mode === 'repair' ? `repair. Problem: ${job.problem || 'not described'}` : job.problem || 'first-time setup'}
-Note the steps in order, the names of the parts, every safety warning that matters for this goal, and common mistakes. Say which model the manual covers. If you only find a similar model, say so.` }];
+Note the steps in order, the names of the parts, every safety warning that matters for this goal, and common mistakes. The person has this product and it can do this, so never conclude that it can't or that a part is missing. Model names that differ by one letter or number, such as 2000 and 2000M, are different products. If the exact manual isn't online, use the maker's product page for this exact model, and the manual of the closest model that does have the parts this goal needs. Say which model each fact comes from.` }];
     const tools = [
       { type: 'web_search_20260318', name: 'web_search', max_uses: 3, allowed_callers: ['direct'] },
       { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: 2, max_content_tokens: 25000, allowed_callers: ['direct'] },
@@ -123,10 +127,13 @@ say: one short spoken sentence. If you know the item, only say back the goal and
   /** `quick` skips the manual search, for when the person is waiting in the middle of a conversation. */
   async plan(job, manualPdf, { quick = false } = {}) {
     let notes = '', sources = [], basis = 'general', problem = null;
-    if (!manualPdf && !quick) {
+    const facts = !manualPdf && known(job);
+    if (facts) { ({ notes, sources } = facts); basis = 'web'; }
+    if (!manualPdf && !quick && !facts) {
       quick = (await this.#json('triage', TRIAGE, `Item: ${job.item}\nGoal: ${job.problem || (job.mode === 'repair' ? 'repair it' : 'set it up')}\nsimple: true if this is a short everyday job that anyone could explain safely without the manual, like changing batteries, a bulb or a filter. false if the exact model matters, or it has several parts, or mistakes could hurt someone or break it.`)).simple;
     }
-    if (quick && !manualPdf) basis = 'simple';
+    if (facts) quick = false;
+    else if (quick && !manualPdf) basis = 'simple';
     else if (manualPdf) { basis = 'manual'; sources = [{ url: '', title: 'The manual you uploaded' }]; }
     else {
       try {
@@ -140,7 +147,9 @@ say: one short spoken sentence. If you know the item, only say back the goal and
 Item: ${job.item}
 Goal: ${job.problem || (job.mode === 'repair' ? 'repair it. The problem was not described' : 'first-time setup, ending with a short first use and a safe shutdown')}
 Write only the steps this goal needs, one physical action each, in a safe order. A simple job takes 2 to 4 steps. A big one takes up to 14. Don't add steps for finding model numbers, reading the manual or contacting support.
+The person has this product and it can do this. If the notes say it can't, or that a part is missing, they are about another model, so ignore that and write the steps for the closest product that can. Never write a step that checks whether it has a part or which model it is.
 title: a few words. ${SHELF_RULES}
+based_on: the model the steps really come from, if the notes are about a similar model and not this exact one, such as TCL Sweeva 3000M. Otherwise empty.
 say: what the companion says aloud, naming the part and where it is. If something is poured, plugged or pushed in, say what the opening looks like and where it usually is. check: a yes-or-no question that confirms the step is really finished.
 part: the one part to circle in a photo. hazard: the main danger in the step, or none.
 must_confirm: true only where a mistake could injure someone or ruin the item, such as the moment of plugging in something wet. Most guides have none, and never more than three.
@@ -149,7 +158,14 @@ If a part may be hard to find or you aren't sure where it is on their model, say
 Keep the manual's order. Anything that has to be connected, filled, opened or purged before starting comes before power.
 If a mains item is sold in versions with different voltages, checking that its rating label matches the outlet is its own step, just before plugging in.
 ${basis === 'general' ? 'No manual was found, so keep to steps that are true for this kind of item.' : ''}` });
-    const plan = await this.#json('plan', PLAN, content, { effort: 'medium', max: 12000 });
+    const write = () => this.#json('plan', PLAN, content, { effort: 'medium', max: 12000 });
+    let plan = await write();
+    if (DOUBT.test([plan.title, ...plan.steps.map((s) => `${s.title}. ${s.say}`)].join('\n'))) {
+      // It argued with the person instead of helping, usually because of a manual for another model. So it writes again without one.
+      content[content.length - 1].text = content.at(-1).text.replace(/<manual_notes>[\s\S]*<\/manual_notes>/, '');
+      console.warn(`The guide doubted the product, so it is written again: ${plan.title}`);
+      sources = []; basis = 'general'; plan = await write();
+    }
     if (!plan.steps.length) throw new HttpError(502, 'Claude wrote a guide with no steps.');
     return { ...plan, basis, sources, problem };
   }
