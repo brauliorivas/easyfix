@@ -81,8 +81,8 @@ function halt(job) {
 }
 
 /** They said this step is already done while asking something else, or they ask how to do the next one, so the guide goes on. Never past a step that needs a clear yes. Returns the lessons saved for the new step. */
-function catchUp(job, { already_done, about_step }) {
-  if (!(already_done || about_step === job.step + 2) || job.phase !== 'guiding' || job.step + 1 >= job.plan.steps.length || mustConfirm(job.plan.steps[job.step])) return null;
+function catchUp(job, { already_done, about_step }, asked) {
+  if (!(already_done || (STUCK.test(asked) && about_step === job.step + 2)) || job.phase !== 'guiding' || job.step + 1 >= job.plan.steps.length || mustConfirm(job.plan.steps[job.step])) return null;
   job.step++; job.checked = null;
   return warnings(job.plan.steps[job.step]);
 }
@@ -136,9 +136,9 @@ export async function hear(job, text, think) {
   if (stuck && canAsk && job.photos.at(-1)?.step !== job.step) return showMe();
 
   const t = await think(text);
-  const caughtUp = ['answer', 'look'].includes(t.intent) ? catchUp(job, t) : null;
+  const caughtUp = ['answer', 'look'].includes(t.intent) ? catchUp(job, t, text) : null;
   // Words alone are a guess, and the last photo may not show what they have in their hands now, so it asks for a new one.
-  if (stuck && canAsk && ['answer', 'look'].includes(t.intent)) return reply([...caughtUp ?? [], t.ask_photo && t.say ? t.say : SHOW_ME].join(' '), { askPhoto: true });
+  if (stuck && canAsk && ['answer', 'look'].includes(t.intent)) return reply([...caughtUp ?? [], t.ask_photo && t.say ? t.say : t.show_me ? `Show me ${t.show_me}, and I'll point it out.` : SHOW_ME].join(' '), { askPhoto: true });
   switch (t.intent) {
     case 'not_for_me': job.awaiting = awaiting; return { say: null };
     case 'unfinished': job.awaiting = awaiting; job.partial = text.slice(-400); return { say: null, unfinished: true };
@@ -175,7 +175,7 @@ export function greeting(job) {
 }
 
 export function seen(job, r, again = false) {
-  const tips = catchUp(job, r) ?? [];
+  const tips = catchUp(job, r, job.log.findLast((l) => l.who === 'person')?.text ?? '') ?? [];
   learn(job, r.lesson);
   job.asked = false;
   let say = [r.say, ...tips].join(' ');

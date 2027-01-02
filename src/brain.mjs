@@ -21,7 +21,7 @@ const LESSON = orNull(obj({ kind: { type: 'string', enum: ['mistake', 'tip'] }, 
 const TURN = obj({
   already_done: bool, about_step: { type: 'integer' },
   intent: { type: 'string', enum: ['done', 'back', 'repeat', 'answer', 'jump', 'new_goal', 'look', 'danger', 'unfinished', 'not_for_me'] },
-  say: str, ask_photo: bool,
+  say: str, ask_photo: bool, show_me: str,
   jump_to: orNull({ type: 'integer' }), goal: orNull(str), look_for: orNull(str),
   lesson: LESSON,
 });
@@ -178,6 +178,7 @@ intent:
 - unfinished: the sentence was cut off in the middle. not_for_me: noise, or talking to someone else.
 say: your spoken answer. Always fill it for answer, and leave it empty for the rest, because the app speaks those itself. They already heard the step, so never repeat it. Only the repeat intent does that.
 ask_photo: true if seeing it would really help. The camera then opens at once, so say is only a short request of at most ten words, such as "Show me the back and I'll find it." Name the part they are asking about. If they ask where something is or goes on a part you haven't seen, ask to see that part. Don't ask again if they just sent one or didn't want to.
+show_me: if they ask where something is or goes, the whole part a photo should show, in two to four words with "the", such as "the water tank" when they ask where to pour. Otherwise empty.
 lesson: only when the person has just reported a mistake they made or a trick that worked, in one sentence useful to the next person, with no personal details. Otherwise null.`);
   }
 
@@ -188,7 +189,7 @@ lesson: only when the person has just reported a mistake they made or a trick th
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.data.toString('base64') } },
       { type: 'text', text: `Item: ${job.plan.item}. Goal: ${job.problem || job.plan.title}. 
 Steps: ${job.plan.steps.map((s, i) => `${i + 1}. ${s.title}`).join(' ')}
-Current step: ${job.step + 1}. ${step.say}
+${job.step ? `Steps 1 to ${job.step} are done, so nothing from them is left to do.\n` : ''}Current step: ${job.step + 1}. ${step.say}
 Recent talk:
 ${job.log.slice(-6).map((l) => `${l.who}: ${l.text}`).join('\n')}${question ? `\nTheir last words: ${JSON.stringify(question)}. What they say they did is done, even if the photo or the step seems to say otherwise, so never tell them to do it.` : ''}
 
