@@ -129,7 +129,7 @@ export async function hear(job, text, think) {
 
   // They already heard the step, so a photo helps more than hearing it again. This needs no model, so it is instant.
   const before = (who) => job.log.findLast((l) => l.who === who)?.text ?? '';
-  const stuck = job.phase === 'guiding' && STUCK.test(text), stillStuck = stuck && STUCK.test(before('person'));
+  const stuck = job.phase === 'guiding' && STUCK.test(text);
   if (job.asked && CANT.test(text)) job.noPhoto = job.step;
   const canAsk = !job.asked && job.noPhoto !== job.step;
   const showMe = () => reply(SHOW_ME, { askPhoto: true });
@@ -137,8 +137,8 @@ export async function hear(job, text, think) {
 
   const t = await think(text);
   const caughtUp = ['answer', 'look'].includes(t.intent) ? catchUp(job, t.already_done) : null;
-  // Words alone are a guess, and the last photo doesn't show it or didn't help, so it asks for a new one.
-  if (stuck && canAsk && (t.intent === 'answer' || (t.intent === 'look' && (caughtUp || stillStuck)))) return reply([...caughtUp ?? [], t.ask_photo && t.say ? t.say : SHOW_ME].join(' '), { askPhoto: true });
+  // Words alone are a guess, and the last photo may not show what they have in their hands now, so it asks for a new one.
+  if (stuck && canAsk && ['answer', 'look'].includes(t.intent)) return reply([...caughtUp ?? [], t.ask_photo && t.say ? t.say : SHOW_ME].join(' '), { askPhoto: true });
   switch (t.intent) {
     case 'not_for_me': job.awaiting = awaiting; return { say: null };
     case 'unfinished': job.awaiting = awaiting; job.partial = text.slice(-400); return { say: null, unfinished: true };

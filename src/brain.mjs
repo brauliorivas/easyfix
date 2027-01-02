@@ -182,18 +182,18 @@ lesson: only when the person has just reported a mistake they made or a trick th
 
   /** Finds a part in a photo. `lookFor` is set when the person asked about something in particular. */
   async photo(job, image, lookFor = '') {
-    const step = job.plan.steps[job.step];
+    const step = job.plan.steps[job.step], question = job.log.findLast((l) => l.who === 'person' && !l.text.startsWith('['))?.text;
     const r = await this.#json('photo', PHOTO, [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.data.toString('base64') } },
       { type: 'text', text: `Item: ${job.plan.item}. Goal: ${job.problem || job.plan.title}. 
 Steps: ${job.plan.steps.map((s, i) => `${i + 1}. ${s.title}`).join(' ')}
 Current step: ${job.step + 1}. ${step.say}
 Recent talk:
-${job.log.slice(-6).map((l) => `${l.who}: ${l.text}`).join('\n')}
+${job.log.slice(-6).map((l) => `${l.who}: ${l.text}`).join('\n')}${question ? `\nTheir last words: ${JSON.stringify(question)}. What they say they did is done, even if the photo or the step seems to say otherwise, so never tell them to do it.` : ''}
 
 The image is ${image.width} by ${image.height} pixels.
 Find ${lookFor ? JSON.stringify(lookFor) : `what the person was last asking about. If they weren't asking about a part, find the part for this step: ${step.part}`}.
-${lookFor ? "If that isn't in the photo, set found false and leave say empty." : `If that isn't in the photo, find the closest thing that helps them, such as the edge, side or area where it should be, and say so. The photo may show a different item, or only the part they took out. Then help with what it does show.`}
+${lookFor ? "If that isn't in the photo, set found false and leave say empty." : `If that isn't in the photo, find the closest thing that helps them, such as the edge, side or area where it should be, and say so. The photo may show a different item, or only the part they took out. Then help with what it does show. But if they ask about a part they took out and the photo doesn't show that part, don't take the place it came from for it: set found false, and say in one sentence which part to show you.`}
 already_done: true only if the person said, in any words, that this is done: ${JSON.stringify(step.check)}
 found: true if there is something worth circling. box: its bounding box in absolute pixel coordinates of this image, tight around it. Set found false and box null only when nothing in the photo helps at all.
 label: its name in two to four words. step_done: true only if the photo clearly shows this step finished.
