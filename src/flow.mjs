@@ -80,12 +80,11 @@ function halt(job) {
   return "Stop and move back. If you can do it safely, cut the power at the outlet or the breaker, and don't touch it if it's wet. If anyone is hurt or there's a fire, call emergency services now. Tell me it is safe when you want to go on.";
 }
 
-/** They are already further on than the guide thinks, so it catches up. Never past a step that needs a clear yes. Returns the lessons saved for the new step. */
-function catchUp(job, now) {
-  const to = Math.min(now ?? 0, job.plan.steps.length) - 1;
-  if (job.phase !== 'guiding' || to <= job.step || job.plan.steps.slice(job.step, to).some(mustConfirm)) return null;
-  job.step = to; job.checked = null;
-  return warnings(job.plan.steps[to]);
+/** They said this step is already done while asking something else, so the guide goes on to the next one. Never past a step that needs a clear yes. Returns the lessons saved for the new step. */
+function catchUp(job, alreadyDone) {
+  if (!alreadyDone || job.phase !== 'guiding' || job.step + 1 >= job.plan.steps.length || mustConfirm(job.plan.steps[job.step])) return null;
+  job.step++; job.checked = null;
+  return warnings(job.plan.steps[job.step]);
 }
 
 /** Asks for a new photo, when the last one can't answer them. */
@@ -137,9 +136,9 @@ export async function hear(job, text, think) {
   if (stuck && canAsk && job.photos.at(-1)?.step !== job.step) return showMe();
 
   const t = await think(text);
-  const caughtUp = ['answer', 'look'].includes(t.intent) ? catchUp(job, t.now_on) : null;
-  // The last photo is from before, or it didn't help them, so a new one is better than the same answer again.
-  if (stuck && canAsk && ['answer', 'look'].includes(t.intent) && (caughtUp || stillStuck)) return reply([t.ask_photo && t.say ? t.say : SHOW_ME, ...caughtUp ?? []].join(' '), { askPhoto: true });
+  const caughtUp = ['answer', 'look'].includes(t.intent) ? catchUp(job, t.already_done) : null;
+  // Words alone are a guess, and the last photo doesn't show it or didn't help, so it asks for a new one.
+  if (stuck && canAsk && (t.intent === 'answer' || (t.intent === 'look' && (caughtUp || stillStuck)))) return reply([...caughtUp ?? [], t.ask_photo && t.say ? t.say : SHOW_ME].join(' '), { askPhoto: true });
   switch (t.intent) {
     case 'not_for_me': job.awaiting = awaiting; return { say: null };
     case 'unfinished': job.awaiting = awaiting; job.partial = text.slice(-400); return { say: null, unfinished: true };
@@ -176,7 +175,7 @@ export function greeting(job) {
 }
 
 export function seen(job, r, again = false) {
-  const tips = catchUp(job, r.now_on) ?? [];
+  const tips = catchUp(job, r.already_done) ?? [];
   learn(job, r.lesson);
   job.asked = false;
   let say = [r.say, ...tips].join(' ');

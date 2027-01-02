@@ -19,13 +19,14 @@ const PLAN = obj({
 });
 const LESSON = orNull(obj({ kind: { type: 'string', enum: ['mistake', 'tip'] }, text: str }));
 const TURN = obj({
+  already_done: bool,
   intent: { type: 'string', enum: ['done', 'back', 'repeat', 'answer', 'jump', 'new_goal', 'look', 'danger', 'unfinished', 'not_for_me'] },
-  now_on: { type: 'integer' }, say: str, ask_photo: bool,
+  say: str, ask_photo: bool,
   jump_to: orNull({ type: 'integer' }), goal: orNull(str), look_for: orNull(str),
   lesson: LESSON,
 });
 const PHOTO = obj({
-  now_on: { type: 'integer' },
+  already_done: bool,
   found: bool, label: str,
   box: orNull(obj({ x1: { type: 'number' }, y1: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' } })),
   step_done: bool, say: str, lesson: LESSON,
@@ -165,6 +166,7 @@ Current step: ${job.step + 1} of ${job.plan.steps.length}, "${step.title}". It i
 ${job.photos.length ? `They have already sent a photo${job.photos.at(-1).label ? `, where you looked for: ${job.photos.at(-1).label}` : ''}. You can look at it again.` : 'No photo yet.'}
 The microphone is always on. The person just said: ${JSON.stringify(text)}
 
+already_done: would the person answer yes to ${JSON.stringify(step.check)}, going by everything they have said? True when they say so in any words, such as "I took it out", "it's out" or "I have it here", even inside a question or in broken English.
 intent:
 - done: they clearly say this step is finished. back, repeat: they ask for it.
 - jump: what they want is another step of this guide, or they want to skip this one. Put its number in jump_to.
@@ -173,7 +175,6 @@ intent:
 - answer: anything else they ask or tell you, also when they say a step is done and ask something in the same breath. Answer exactly what they ask.
 - danger: smoke, sparks, a shock, burning, gas or an injury happening now.
 - unfinished: the sentence was cut off in the middle. not_for_me: noise, or talking to someone else.
-now_on: the number of the step they are really on now. It is later than the current step when they say its work is already done, such as having the part out, and ask about what comes next. Otherwise it is the current step.
 say: your spoken answer. Always fill it for answer, and leave it empty for the rest, because the app speaks those itself. They already heard the step, so never repeat it. Only the repeat intent does that.
 ask_photo: true if seeing it would really help. The camera then opens at once, so say is only a short request of at most ten words, such as "Show me the back and I'll find it." Name the part they are asking about. If they ask where something is or goes on a part you haven't seen, ask to see that part. Don't ask again if they just sent one or didn't want to.
 lesson: only when the person has just reported a mistake they made or a trick that worked, in one sentence useful to the next person, with no personal details. Otherwise null.`);
@@ -193,7 +194,7 @@ ${job.log.slice(-6).map((l) => `${l.who}: ${l.text}`).join('\n')}
 The image is ${image.width} by ${image.height} pixels.
 Find ${lookFor ? JSON.stringify(lookFor) : `what the person was last asking about. If they weren't asking about a part, find the part for this step: ${step.part}`}.
 ${lookFor ? "If that isn't in the photo, set found false and leave say empty." : `If that isn't in the photo, find the closest thing that helps them, such as the edge, side or area where it should be, and say so. The photo may show a different item, or only the part they took out. Then help with what it does show.`}
-now_on: the number of the step they are really on now. It is later than the current step only if they said its work is done and asked about what comes next.
+already_done: true only if the person said, in any words, that this is done: ${JSON.stringify(step.check)}
 found: true if there is something worth circling. box: its bounding box in absolute pixel coordinates of this image, tight around it. Set found false and box null only when nothing in the photo helps at all.
 label: its name in two to four words. step_done: true only if the photo clearly shows this step finished.
 say: the answer to their exact question, from what you see, and what to do with the circled part, by describing where it is. Don't talk about circles or marking, and don't ask for another photo unless this one is unusable.
