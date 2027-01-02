@@ -80,9 +80,9 @@ function halt(job) {
   return "Stop and move back. If you can do it safely, cut the power at the outlet or the breaker, and don't touch it if it's wet. If anyone is hurt or there's a fire, call emergency services now. Tell me it is safe when you want to go on.";
 }
 
-/** They said this step is already done while asking something else, so the guide goes on to the next one. Never past a step that needs a clear yes. Returns the lessons saved for the new step. */
-function catchUp(job, alreadyDone) {
-  if (!alreadyDone || job.phase !== 'guiding' || job.step + 1 >= job.plan.steps.length || mustConfirm(job.plan.steps[job.step])) return null;
+/** They said this step is already done while asking something else, or they ask how to do the next one, so the guide goes on. Never past a step that needs a clear yes. Returns the lessons saved for the new step. */
+function catchUp(job, { already_done, about_step }) {
+  if (!(already_done || about_step === job.step + 2) || job.phase !== 'guiding' || job.step + 1 >= job.plan.steps.length || mustConfirm(job.plan.steps[job.step])) return null;
   job.step++; job.checked = null;
   return warnings(job.plan.steps[job.step]);
 }
@@ -136,7 +136,7 @@ export async function hear(job, text, think) {
   if (stuck && canAsk && job.photos.at(-1)?.step !== job.step) return showMe();
 
   const t = await think(text);
-  const caughtUp = ['answer', 'look'].includes(t.intent) ? catchUp(job, t.already_done) : null;
+  const caughtUp = ['answer', 'look'].includes(t.intent) ? catchUp(job, t) : null;
   // Words alone are a guess, and the last photo may not show what they have in their hands now, so it asks for a new one.
   if (stuck && canAsk && ['answer', 'look'].includes(t.intent)) return reply([...caughtUp ?? [], t.ask_photo && t.say ? t.say : SHOW_ME].join(' '), { askPhoto: true });
   switch (t.intent) {
@@ -175,7 +175,7 @@ export function greeting(job) {
 }
 
 export function seen(job, r, again = false) {
-  const tips = catchUp(job, r.already_done) ?? [];
+  const tips = catchUp(job, r) ?? [];
   learn(job, r.lesson);
   job.asked = false;
   let say = [r.say, ...tips].join(' ');

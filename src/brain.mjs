@@ -19,14 +19,14 @@ const PLAN = obj({
 });
 const LESSON = orNull(obj({ kind: { type: 'string', enum: ['mistake', 'tip'] }, text: str }));
 const TURN = obj({
-  already_done: bool,
+  already_done: bool, about_step: { type: 'integer' },
   intent: { type: 'string', enum: ['done', 'back', 'repeat', 'answer', 'jump', 'new_goal', 'look', 'danger', 'unfinished', 'not_for_me'] },
   say: str, ask_photo: bool,
   jump_to: orNull({ type: 'integer' }), goal: orNull(str), look_for: orNull(str),
   lesson: LESSON,
 });
 const PHOTO = obj({
-  already_done: bool,
+  already_done: bool, about_step: { type: 'integer' },
   found: bool, label: str,
   box: orNull(obj({ x1: { type: 'number' }, y1: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' } })),
   step_done: bool, say: str, lesson: LESSON,
@@ -167,6 +167,7 @@ ${job.photos.length ? `They have already sent a photo${job.photos.at(-1).label ?
 The microphone is always on. The person just said: ${JSON.stringify(text)}
 
 already_done: would the person answer yes to ${JSON.stringify(step.check)}, going by everything they have said? True when they say so in any words, such as "I took it out", "it's out" or "I have it here", even inside a question or in broken English.
+about_step: the number of the step their question belongs to, by what they want to do, such as the filling step for "where does the water go". The current step if it isn't clearly another one.
 intent:
 - done: they clearly say this step is finished. back, repeat: they ask for it.
 - jump: what they want is another step of this guide, or they want to skip this one. Put its number in jump_to.
@@ -195,6 +196,7 @@ The image is ${image.width} by ${image.height} pixels.
 Find ${lookFor ? JSON.stringify(lookFor) : `what the person was last asking about. If they weren't asking about a part, find the part for this step: ${step.part}`}.
 ${lookFor ? "If that isn't in the photo, set found false and leave say empty." : `If that isn't in the photo, find the closest thing that helps them, such as the edge, side or area where it should be, and say so. The photo may show a different item, or only the part they took out. Then help with what it does show. But if they ask about a part they took out and the photo doesn't show that part, don't take the place it came from for it: set found false, and say in one sentence which part to show you.`}
 already_done: true only if the person said, in any words, that this is done: ${JSON.stringify(step.check)}
+about_step: the number of the step their question belongs to, by what they want to do, such as the filling step for "where does the water go". The current step if it isn't clearly another one.
 found: true if there is something worth circling. box: its bounding box in absolute pixel coordinates of this image, tight around it. Set found false and box null only when nothing in the photo helps at all.
 label: its name in two to four words. step_done: true only if the photo clearly shows this step finished.
 say: the answer to their exact question, from what you see, and what to do with the circled part, by describing where it is. Don't talk about circles or marking, and don't ask for another photo unless this one is unusable.
