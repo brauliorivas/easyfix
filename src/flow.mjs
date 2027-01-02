@@ -80,10 +80,11 @@ function halt(job) {
   return "Stop and move back. If you can do it safely, cut the power at the outlet or the breaker, and don't touch it if it's wet. If anyone is hurt or there's a fire, call emergency services now. Tell me it is safe when you want to go on.";
 }
 
-/** They said this step is already done while asking something else, or they ask how to do the next one, so the guide goes on. Never past a step that needs a clear yes. Returns the lessons saved for the new step. */
+/** They said this step is already done while asking something else, or they ask about a later one, so the guide goes on. Never past a step that needs a clear yes. Returns the lessons saved for the new step. */
 function catchUp(job, { already_done, about_step }, asked) {
-  if (!(already_done || (STUCK.test(asked) && about_step === job.step + 2)) || job.phase !== 'guiding' || job.step + 1 >= job.plan.steps.length || mustConfirm(job.plan.steps[job.step])) return null;
-  job.step++; job.checked = null;
+  const to = Math.min(Math.max(STUCK.test(asked) ? about_step - 1 || 0 : 0, already_done ? job.step + 1 : 0), job.plan.steps.length - 1);
+  if (job.phase !== 'guiding' || to <= job.step || job.plan.steps.slice(job.step, to).some(mustConfirm)) return null;
+  job.step = to; job.checked = null;
   return warnings(job.plan.steps[job.step]);
 }
 
