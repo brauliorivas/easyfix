@@ -2,9 +2,9 @@
 const PRODUCTS = [{
   item: /\b(tcl|sweeva)\b.*\b2[, .]?000 ?m\b/i,
   goal: /\b(water|tank|fill|refill|mop\w*|wet)\b/i,
-  like: 'TCL Sweeva 3000M',
   notes: `TCL's page for the Sweeva 2000M says it vacuums and mops at the same time, with a 130 ml water tank and a 400 ml dust bin. It is not the plain Sweeva 2000, which only vacuums.
-The manual of its sister models, the Sweeva 3000M and 3500M, fills the tank like this: turn the robot off and take the two-in-one dust box and water tank out of it as one piece. Take the dust box off the water tank. Open the rubber plug on the tank and pour clean water into the hole under it. Close the plug and wipe off any spilled water. Put the two pieces back together and push them into the robot until they are fully in place. The mop cloth goes on the mop holder under the robot. Take the mop holder off while it charges, and don't mop carpets.
+On the 2000M, the dust box and water tank are one piece that slides out of the back edge of the robot like a drawer, with a big release button on it. It doesn't come out of the top.
+The manual of its sister models, the Sweeva 3000M and 3500M, fills the tank like this: turn the robot off and take out the two-in-one dust box and water tank. Take the dust box off the water tank. Open the rubber plug on the tank and pour clean water into the hole under it. Close the plug and wipe off any spilled water. Put the two pieces back together and push them into the robot until they are fully in place. The mop cloth goes on the mop holder under the robot. Take the mop holder off while it charges, and don't mop carpets.
 The 2000M may look a little different.`,
   sources: [
     { url: 'https://www.tcl.com/global/en/sweeva/sweeva-2000m', title: 'TCL Sweeva 2000M' },
