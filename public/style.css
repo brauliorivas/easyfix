@@ -110,3 +110,7 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--mode);vertical-al
 details{margin-top:18px}summary{cursor:pointer;font-weight:600;min-height:44px;padding:10px 0}input[type=file]{font:inherit;color:var(--dim);max-width:100%}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media (prefers-reduced-motion:reduce){[data-mood] .orb::after{animation-duration:4s!important}}
+#version{margin:0;padding:0 20px 14px;text-align:center;color:var(--dim);font-size:13px}
+#dock:not([hidden])~#version{display:none}
+#old{margin:0;padding:10px 20px;background:var(--glass);border-bottom:1px solid var(--line);font-size:15px}
+#old button{margin-left:6px;padding:4px 14px;min-height:0;font-size:15px}

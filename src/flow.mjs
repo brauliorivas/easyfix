@@ -29,9 +29,11 @@ export function begin(job, plan) {
   job.phase = 'guiding'; job.step = 0; job.checked = null; job.awaiting = false;
 }
 
+const warnings = (s) => (s.lessons ?? []).slice(0, 2).map((l) => (l.kind === 'mistake' ? `Watch out, someone before you had trouble here. ${l.text}` : `A tip from someone who did this. ${l.text}`));
+
 export function stepSpeech(job, { again = false } = {}) {
   const s = job.plan.steps[job.step];
-  const warn = !again ? (s.lessons ?? []).slice(0, 2).map((l) => (l.kind === 'mistake' ? `Watch out, someone before you had trouble here. ${l.text}` : `A tip from someone who did this. ${l.text}`)) : [];
+  const warn = again ? [] : warnings(s);
   return [`Step ${job.step + 1} of ${job.plan.steps.length}. ${s.say}`, ...warn].join(' ');
 }
 
@@ -78,6 +80,21 @@ function halt(job) {
   return "Stop and move back. If you can do it safely, cut the power at the outlet or the breaker, and don't touch it if it's wet. If anyone is hurt or there's a fire, call emergency services now. Tell me it is safe when you want to go on.";
 }
 
+/** They are already further on than the guide thinks, so it catches up. Never past a step that needs a clear yes. Returns the lessons saved for the new step. */
+function catchUp(job, now) {
+  const to = Math.min(now ?? 0, job.plan.steps.length) - 1;
+  if (job.phase !== 'guiding' || to <= job.step || job.plan.steps.slice(job.step, to).some(mustConfirm)) return null;
+  job.step = to; job.checked = null;
+  return warnings(job.plan.steps[to]);
+}
+
+/** Asks for a new photo, when the last one can't answer them. */
+export function askToSee(job) {
+  job.asked = true;
+  job.log.push({ who: 'easyfix', text: SHOW_ME });
+  return SHOW_ME;
+}
+
 function learn(job, lesson) {
   if (lesson?.text) job.lessons.push({ step: job.step, kind: lesson.kind, text: lesson.text.slice(0, 300) });
 }
@@ -88,7 +105,7 @@ export async function hear(job, text, think) {
   job.partial = '';
   if (!text) return { say: null };
   if (job.phase === 'planning') return { say: "I'm still reading up on it. One moment." };
-  const reply = (say, extra = {}) => { job.log.push({ who: 'person', text }); if (say) job.log.push({ who: 'easyfix', text: say }); job.log = job.log.slice(-60); return { say, ...extra }; };
+  const reply = (say, extra = {}) => { job.log.push({ who: 'person', text }); if (say) job.log.push({ who: 'easyfix', text: say }); job.log = job.log.slice(-60); job.asked = extra.askPhoto === true; return { say, ...extra }; };
 
   const awaiting = job.awaiting; job.awaiting = false;
   const done = () => { const { say, ...extra } = finish(job); return reply(say, extra); };
@@ -112,11 +129,17 @@ export async function hear(job, text, think) {
   if (to) return reply(jump(job, to[2] - 1));
 
   // They already heard the step, so a photo helps more than hearing it again. This needs no model, so it is instant.
-  const asked = job.log.findLast((l) => l.who === 'easyfix')?.text === SHOW_ME;
+  const before = (who) => job.log.findLast((l) => l.who === who)?.text ?? '';
+  const stuck = job.phase === 'guiding' && STUCK.test(text), stillStuck = stuck && STUCK.test(before('person'));
+  if (job.asked && CANT.test(text)) job.noPhoto = job.step;
+  const canAsk = !job.asked && job.noPhoto !== job.step;
   const showMe = () => reply(SHOW_ME, { askPhoto: true });
-  if (job.phase === 'guiding' && STUCK.test(text) && !asked && job.photos.at(-1)?.step !== job.step) return showMe();
+  if (stuck && canAsk && job.photos.at(-1)?.step !== job.step) return showMe();
 
   const t = await think(text);
+  const caughtUp = ['answer', 'look'].includes(t.intent) ? catchUp(job, t.now_on) : null;
+  // The last photo is from before, or it didn't help them, so a new one is better than the same answer again.
+  if (stuck && canAsk && ['answer', 'look'].includes(t.intent) && (caughtUp || stillStuck)) return reply([t.ask_photo && t.say ? t.say : SHOW_ME, ...caughtUp ?? []].join(' '), { askPhoto: true });
   switch (t.intent) {
     case 'not_for_me': job.awaiting = awaiting; return { say: null };
     case 'unfinished': job.awaiting = awaiting; job.partial = text.slice(-400); return { say: null, unfinished: true };
@@ -129,9 +152,9 @@ export async function hear(job, text, think) {
     case 'back': job.phase = 'guiding'; job.step = Math.max(0, job.step - 1); job.checked = null; return reply(`Going back. ${stepSpeech(job, { again: true })}`);
   }
   learn(job, t.lesson);
-  const empty = !t.say || t.say.includes(job.plan.steps[job.step].say);
-  if (empty && !asked) return showMe();
-  return reply(empty ? stepSpeech(job, { again: true }) : t.say, { askPhoto: t.ask_photo });
+  const empty = !t.say || t.say.includes(job.plan.steps[job.step].say) || t.say === before('easyfix');
+  if (empty && canAsk) return showMe();
+  return reply(empty ? stepSpeech(job, { again: true }) : [t.say, ...caughtUp ?? []].join(' '), { askPhoto: t.ask_photo });
 }
 
 /** What the photo of a finished step showed. Only a clear mistake keeps them on the step, and only once. */
@@ -153,8 +176,10 @@ export function greeting(job) {
 }
 
 export function seen(job, r, again = false) {
+  const tips = catchUp(job, r.now_on) ?? [];
   learn(job, r.lesson);
-  let say = r.say;
+  job.asked = false;
+  let say = [r.say, ...tips].join(' ');
   if (r.step_done && !again) job.checked = job.step; // Already seen finished, so it won't ask for another photo.
   if (r.step_done && !again) say += " When you're happy with it, say done.";
   if (!again) job.log.push({ who: 'person', text: '[sent a photo]' });

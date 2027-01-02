@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+export const VERSION = BUILD_VERSION || 'dev'; // The commit and its time, filled in by the build.
 export const DATA = path.resolve(args[0] ?? process.env.EASYFIX_DATA ?? '.data');
 const envFile = path.join(DATA, '.env');
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile); // Variables that are already set win.

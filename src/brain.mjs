@@ -20,11 +20,12 @@ const PLAN = obj({
 const LESSON = orNull(obj({ kind: { type: 'string', enum: ['mistake', 'tip'] }, text: str }));
 const TURN = obj({
   intent: { type: 'string', enum: ['done', 'back', 'repeat', 'answer', 'jump', 'new_goal', 'look', 'danger', 'unfinished', 'not_for_me'] },
-  say: str, ask_photo: bool,
+  now_on: { type: 'integer' }, say: str, ask_photo: bool,
   jump_to: orNull({ type: 'integer' }), goal: orNull(str), look_for: orNull(str),
   lesson: LESSON,
 });
 const PHOTO = obj({
+  now_on: { type: 'integer' },
   found: bool, label: str,
   box: orNull(obj({ x1: { type: 'number' }, y1: { type: 'number' }, x2: { type: 'number' }, y2: { type: 'number' } })),
   step_done: bool, say: str, lesson: LESSON,
@@ -42,6 +43,7 @@ const VOICE = `You are Easyfix, a friendly voice companion who helps one person 
 Your words are read aloud: one to three short, plain sentences, with no lists, symbols or markdown.
 Be useful first. Answer what they actually ask, even if it isn't the current step. The guide is there to help, not a script to enforce, so let them skip, reorder or change the goal.
 For everyday things, use common knowledge with confidence. Only say you aren't sure about a detail that matters and that you really can't know.
+Believe what they say they have already done, and never tell them to do it again. English may be their second language, so go by what they must mean.
 Never say the same thing twice. If something didn't work, try another way or move on. If they say they are testing, or show you something else, play along.
 Fit safety to the real item. Mention unplugging only for things with a mains cord, and never for remotes, toys or other battery items. Say a real danger once, briefly.
 Don't help with bypassing a safety device, opening a sealed mains or high-voltage housing, or working on live wiring.
@@ -138,7 +140,7 @@ Item: ${job.item}
 Goal: ${job.problem || (job.mode === 'repair' ? 'repair it. The problem was not described' : 'first-time setup, ending with a short first use and a safe shutdown')}
 Write only the steps this goal needs, one physical action each, in a safe order. A simple job takes 2 to 4 steps. A big one takes up to 14. Don't add steps for finding model numbers, reading the manual or contacting support.
 title: a few words. ${SHELF_RULES}
-say: what the companion says aloud, naming the part and where it is. check: a yes-or-no question that confirms the step is really finished.
+say: what the companion says aloud, naming the part and where it is. If something is poured, plugged or pushed in, say what the opening looks like and where it usually is. check: a yes-or-no question that confirms the step is really finished.
 part: the one part to circle in a photo. hazard: the main danger in the step, or none.
 must_confirm: true only where a mistake could injure someone or ruin the item, such as the moment of plugging in something wet. Most guides have none, and never more than three.
 unplug_first: true only if the item has a mains cord and has to be unplugged while the person works on it. Always false for battery items and things with no power.
@@ -167,12 +169,13 @@ intent:
 - done: they clearly say this step is finished. back, repeat: they ask for it.
 - jump: what they want is another step of this guide, or they want to skip this one. Put its number in jump_to.
 - new_goal: they want to do something this guide doesn't cover. Put it in goal as a short phrase, and the app writes new steps.
-- look: they ask where something is, or to circle it, in the photo they already sent. Put what to find in look_for.
-- answer: anything else they ask or tell you. Answer it directly.
+- look: they ask where something is, or to circle it, and the photo they already sent surely shows it. Put what to find in look_for. A part they have taken out or turned over since then isn't in that photo, so that is answer with ask_photo.
+- answer: anything else they ask or tell you, also when they say a step is done and ask something in the same breath. Answer exactly what they ask.
 - danger: smoke, sparks, a shock, burning, gas or an injury happening now.
 - unfinished: the sentence was cut off in the middle. not_for_me: noise, or talking to someone else.
+now_on: the number of the step they are really on now. It is later than the current step when they say its work is already done, such as having the part out, and ask about what comes next. Otherwise it is the current step.
 say: your spoken answer. Always fill it for answer, and leave it empty for the rest, because the app speaks those itself. They already heard the step, so never repeat it. Only the repeat intent does that.
-ask_photo: true if seeing it would really help. The camera then opens at once, so say is only a short request of at most ten words, such as "Show me the back and I'll find it." Don't ask again if they just sent one or didn't want to.
+ask_photo: true if seeing it would really help. The camera then opens at once, so say is only a short request of at most ten words, such as "Show me the back and I'll find it." Name the part they are asking about. If they ask where something is or goes on a part you haven't seen, ask to see that part. Don't ask again if they just sent one or didn't want to.
 lesson: only when the person has just reported a mistake they made or a trick that worked, in one sentence useful to the next person, with no personal details. Otherwise null.`);
   }
 
@@ -181,17 +184,20 @@ lesson: only when the person has just reported a mistake they made or a trick th
     const step = job.plan.steps[job.step];
     const r = await this.#json('photo', PHOTO, [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.data.toString('base64') } },
-      { type: 'text', text: `Item: ${job.plan.item}. Goal: ${job.problem || job.plan.title}. Current step: "${step.title}": ${step.say}
+      { type: 'text', text: `Item: ${job.plan.item}. Goal: ${job.problem || job.plan.title}. 
+Steps: ${job.plan.steps.map((s, i) => `${i + 1}. ${s.title}`).join(' ')}
+Current step: ${job.step + 1}. ${step.say}
 Recent talk:
 ${job.log.slice(-6).map((l) => `${l.who}: ${l.text}`).join('\n')}
 
 The image is ${image.width} by ${image.height} pixels.
 Find ${lookFor ? JSON.stringify(lookFor) : `what the person was last asking about. If they weren't asking about a part, find the part for this step: ${step.part}`}.
-If that isn't in the photo, find the closest thing that helps them, such as the edge, side or area where it should be, and say so. The photo may show a different item. Then help with what it does show.
+${lookFor ? "If that isn't in the photo, set found false and leave say empty." : `If that isn't in the photo, find the closest thing that helps them, such as the edge, side or area where it should be, and say so. The photo may show a different item, or only the part they took out. Then help with what it does show.`}
+now_on: the number of the step they are really on now. It is later than the current step only if they said its work is done and asked about what comes next.
 found: true if there is something worth circling. box: its bounding box in absolute pixel coordinates of this image, tight around it. Set found false and box null only when nothing in the photo helps at all.
 label: its name in two to four words. step_done: true only if the photo clearly shows this step finished.
-say: what you see and what to do with the circled part, by describing where it is. Don't talk about circles or marking, and don't ask for another photo unless this one is unusable.
-lesson: only if the photo shows a mistake that others could make. Otherwise null.` },
+say: the answer to their exact question, from what you see, and what to do with the circled part, by describing where it is. Don't talk about circles or marking, and don't ask for another photo unless this one is unusable.
+lesson: only if the photo clearly shows a mistake they made that others could make too. A question isn't a mistake. Otherwise null.` },
     ], { model: VISION_MODEL, effort: 'medium', max: 6000 });
     return { ...r, box: r.found ? cleanBox(r.box, image) : null };
   }

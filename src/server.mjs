@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import page from '../public/index.html';
 import css from '../public/style.css';
 import client from '../public/app.client.js';
-import { ACCESS_CODE, DATA, HOST, PORT, SPRITES_TOKEN } from './config.mjs';
+import { ACCESS_CODE, DATA, HOST, PORT, SPRITES_TOKEN, VERSION } from './config.mjs';
 import { Gateway } from './gateway.mjs';
 import { Brain } from './brain.mjs';
 import { Library, asMarkdown } from './library.mjs';
@@ -137,7 +137,7 @@ function mainRoutes() {
     driver,
     routes: {
       ...common,
-      'GET /api/state': async () => ({ role: 'main', driver: driver.kind, guides: Object.keys(guides).length }),
+      'GET /api/state': async () => ({ role: 'main', version: VERSION, driver: driver.kind, guides: Object.keys(guides).length }),
       'POST /api/ask': async (b) => { const { text, before } = json(b); return brain.ask(String(text ?? '').slice(0, 1000), before); },
       'POST /api/library': async (b) => {
         const q = String(json(b).q ?? '').trim().slice(0, 300), all = Object.entries(guides).sort(([, x], [, y]) => String(y.at ?? '').localeCompare(String(x.at ?? '')));
@@ -220,7 +220,7 @@ function machineRoutes() {
   if (job.phase === 'planning') plan();
 
   const view = () => ({
-    role: 'machine', home: /^http:/.test(config.main) ? '/' : config.main, mode: job.mode, item: job.plan?.item ?? job.item, phase: job.phase, error: job.error, step: job.step, fromExpert: Boolean(job.guideId),
+    role: 'machine', version: VERSION, home: /^http:/.test(config.main) ? '/' : config.main, mode: job.mode, item: job.plan?.item ?? job.item, phase: job.phase, error: job.error, step: job.step, fromExpert: Boolean(job.guideId),
     plan: job.plan && { title: job.plan.title, basis: job.plan.basis, sources: job.plan.sources, steps: job.plan.steps.map(({ title, say, check, hazard, lessons, photos }) => ({ title, say, check, hazard, lessons, photos })) },
     photos: job.photos, hasManual: fs.existsSync(at('manual.pdf')), shared: job.shared,
   });
@@ -233,8 +233,10 @@ function machineRoutes() {
   const look = async (photo, lookFor) => {
     const image = jpeg(fs.readFileSync(at(`photos/${photo.id}.jpg`)).toString('base64'));
     const r = await brain.photo(job, image, lookFor);
+    if (lookFor && !r.found) return { say: flow.askToSee(job), extra: { askPhoto: true } };
+    const say = flow.seen(job, r, Boolean(lookFor));
     Object.assign(photo, { box: r.box, label: r.box ? r.label : '', step: job.step });
-    return { say: flow.seen(job, r, Boolean(lookFor)), extra: { photoId: photo.id, box: r.box, label: r.label } };
+    return { say, extra: { photoId: photo.id, box: r.box, label: r.label } };
   };
   const turn = (text, extra = {}) => oneAtATime(async () => {
     const r = await flow.hear(job, text, async (t) => brain.turn(job, t, await library.related(t, job.guideId).catch((e) => { console.error(e); return []; })));
@@ -242,7 +244,7 @@ function machineRoutes() {
     if (r.lookFor) { const seen = await look(job.photos.at(-1), r.lookFor); say = seen.say; Object.assign(extra, seen.extra); }
     if (r.goal) { say = flow.restart(job, r.goal, await brain.plan({ ...job, problem: r.goal }, null, { quick: true })); extra.newGuide = true; }
     save();
-    return voiced(say, { ...extra, heard: text, askPhoto: r.askPhoto, unfinished: r.unfinished });
+    return voiced(say, { askPhoto: r.askPhoto, ...extra, heard: text, unfinished: r.unfinished });
   });
 
   return {
@@ -314,12 +316,12 @@ function machineRoutes() {
 
 // ---------- expert ----------
 const expertRoutes = () => {
-  return { routes: {}, open: { 'GET /api/state': async () => ({ role: 'expert', guide: readJson(at('guide.json')) }), 'GET /api/shared-photo': sharedPhoto('shared') } };
+  return { routes: {}, open: { 'GET /api/state': async () => ({ role: 'expert', version: VERSION, guide: readJson(at('guide.json')) }), 'GET /api/shared-photo': sharedPhoto('shared') } };
 };
 
 const app = { main: mainRoutes, machine: machineRoutes, expert: expertRoutes }[config.role]();
 
-const STATIC = { '/': ['text/html', page], '/style.css': ['text/css', css], '/app.js': ['text/javascript', client] };
+const STATIC = { '/': ['text/html', page], '/style.css': ['text/css', css], '/app.js': ['text/javascript', client.replace('__VERSION__', VERSION)] };
 const MAX = 34 * 1024 * 1024;
 
 async function readBody(req) {

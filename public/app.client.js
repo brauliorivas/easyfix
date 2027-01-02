@@ -18,17 +18,32 @@ if (given) { localStorage.setItem(slot, given); history.replaceState(null, '', l
 const front = { base: '', key: localStorage.getItem(slot) ?? '' };
 let here = front;
 
-async function api(path, body, type) {
+async function api(path, body, type, to = here) {
   const raw = body instanceof Blob;
-  const r = await fetch(`${here.base}api/${path}`, {
+  const r = await fetch(`${to.base}api/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { 'x-easyfix-key': here.key, ...(body === undefined ? {} : { 'content-type': raw ? type : 'application/json' }) },
+    headers: { 'x-easyfix-key': to.key, ...(body === undefined ? {} : { 'content-type': raw ? type : 'application/json' }) },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   }).catch(() => { throw new Error("Can't reach Easyfix. Check your connection."); });
   const j = await r.json().catch(() => ({ error: `Easyfix answered ${r.status}.` }));
   if (!r.ok) throw Object.assign(new Error(j.error), { status: r.status });
   return j;
 }
+
+// ---------- version ----------
+const VERSION = '__VERSION__', [commit, built] = VERSION.split(',');
+const versionText = `Version ${built ? `${new Date(built).toLocaleString('en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (${commit})` : commit}`;
+$('#version').textContent = versionText;
+const notice = (...kids) => { $('#old').replaceChildren(...kids); $('#old').hidden = !kids.length; };
+/** Says so when this page, or the open job, is older than the app. */
+async function checkVersion() {
+  const open = here === front ? null : S;
+  const live = await api('state', undefined, undefined, front).catch(() => null);
+  if (live?.version && live.version !== VERSION) notice('A newer version is ready. ', h('button', { type: 'button', onclick: () => location.reload() }, 'Reload'));
+  else if (open && open.version !== VERSION) notice('This job started on an older version. Start a new job to get the latest.');
+  else notice();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && front.key) checkVersion(); });
 
 // ---------- sound: everything Easyfix says is spoken ----------
 let audio = null, speaker = null, playing = null;
@@ -588,7 +603,7 @@ async function openJob(url) {
   const at = page(j.mode, j.item);
   show(h('p', { className: 'dim', role: 'status' }, 'Opening your job…'));
   here = { base: new URL(url, location.href).href, key: new URLSearchParams(new URL(j.url, location.href).hash.slice(1)).get('key') };
-  try { const s = await api('state'); if (at === visit) { S = s; startJob(); } } catch (e) {
+  try { const s = await api('state'); if (at === visit) { S = s; checkVersion(); startJob(); } } catch (e) {
     if (at !== visit) return;
     if (!e.status) return location.assign(j.url); // Made before jobs could open here, so it opens on its own page.
     show(h('h1', {}, 'I can’t open this job'), fail(e), h('button', { onclick: route }, 'Try again'));
@@ -628,7 +643,7 @@ function sheet() {
   box.onclick = (e) => { if (e.target === box) box.close(); };
   box.append(h('div', {}, h('button', { type: 'button', className: 'key close', onclick: () => box.close(), 'aria-label': 'Close' }, icon('close')), h('h2', {}, S.plan.title),
     h('form', { className: 'ask', onsubmit: (e) => { e.preventDefault(); const t = e.target.elements.typed.value.trim(); if (t) { box.close(); say(t); } } }, h('input', { type: 'text', id: 'typed', name: 'typed', 'aria-label': 'Type to Easyfix', placeholder: 'Type to Easyfix', autocomplete: 'off' }), h('button', { className: 'go' }, 'Send')),
-    h('ol', { className: 'toc' }, S.plan.steps.map((s, i) => h('li', { className: i === S.step ? 'now' : i < S.step ? 'past' : '' }, h('button', { type: 'button', onclick: () => { box.close(); say(`go to step ${i + 1}`); } }, s.title)))), sources()));
+    h('ol', { className: 'toc' }, S.plan.steps.map((s, i) => h('li', { className: i === S.step ? 'now' : i < S.step ? 'past' : '' }, h('button', { type: 'button', onclick: () => { box.close(); say(`go to step ${i + 1}`); } }, s.title)))), sources(), h('p', { className: 'dim' }, versionText)));
   document.body.append(box);
 }
 
@@ -792,6 +807,7 @@ function route() {
   here = front;
   const at = new URLSearchParams(location.hash.slice(1));
   if (at.has('job')) openJob(at.get('job')); else if (at.has('guide')) guidePage(at.get('guide')); else if (at.has('library')) libraryPage(); else home();
+  if (!at.has('job')) checkVersion();
 }
 async function boot() {
   try {
